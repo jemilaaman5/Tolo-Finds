@@ -1,0 +1,270 @@
+@import 'tailwindcss';
+
+@import 'tw-animate-css';
+
+@source '../views';
+@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
+
+@custom-variant dark (&:is(.dark *));
+
+@theme {
+    /* ---------- Fonts ---------- */
+    --font-sans:
+        'Inter', 'Instrument Sans', ui-sans-serif, system-ui, sans-serif,
+        'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol',
+        'Noto Color Emoji';
+
+    /* ---------- Radii ---------- */
+    --radius-lg: var(--radius);
+    --radius-md: calc(var(--radius) - 2px);
+    --radius-sm: calc(var(--radius) - 4px);
+
+    /* ---------- shadcn semantic tokens (kept) ---------- */
+    --color-background: var(--background);
+    --color-foreground: var(--foreground);
+
+    --color-card: var(--card);
+    --color-card-foreground: var(--card-foreground);
+
+    --color-popover: var(--popover);
+    --color-popover-foreground: var(--popover-foreground);
+
+    --color-primary: var(--primary);
+    --color-primary-foreground: var(--primary-foreground);
+
+    --color-secondary: var(--secondary);
+    --color-secondary-foreground: var(--secondary-foreground);
+
+    --color-muted: var(--muted);
+    --color-muted-foreground: var(--muted-foreground);
+
+    --color-accent: var(--accent);
+    --color-accent-foreground: var(--accent-foreground);
+
+    --color-destructive: var(--destructive);
+    --color-destructive-foreground: var(--destructive-foreground);
+
+    --color-border: var(--border);
+    --color-input: var(--input);
+    --color-ring: var(--ring);
+
+    --color-chart-1: var(--chart-1);
+    --color-chart-2: var(--chart-2);
+    --color-chart-3: var(--chart-3);
+    --color-chart-4: var(--chart-4);
+    --color-chart-5: var(--chart-5);
+
+    --color-sidebar: var(--sidebar);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-ring: var(--sidebar-ring);
+
+    /* ---------- TOLO Finds brand tokens ---------- */
+    /* These point at CSS variables defined in :root / .dark below,
+       so both light and dark can override them safely. */
+    --color-tolo-green: var(--tolo-green);
+    --color-tolo-green-dark: var(--tolo-green-dark);
+    --color-tolo-green-light: var(--tolo-green-light);
+    --color-tolo-yellow: var(--tolo-yellow);
+    --color-tolo-yellow-light: var(--tolo-yellow-light);
+
+    --color-tolo-dark: var(--tolo-dark);
+    --color-tolo-gray: var(--tolo-gray);
+    --color-tolo-border: var(--tolo-border);
+
+    --color-tolo-bg: var(--tolo-bg);
+    --color-tolo-bg-soft: var(--tolo-bg-soft);
+    --color-tolo-surface: var(--tolo-surface);
+    --color-tolo-text: var(--tolo-text);
+    --color-tolo-text-muted: var(--tolo-text-muted);
+}
+
+/* ============================================================
+   LIGHT THEME
+   ============================================================ */
+:root {
+    /* ----- shadcn defaults (kept exactly as you had) ----- */
+    --background: oklch(1 0 0);
+    --foreground: oklch(0.145 0 0);
+    --card: oklch(1 0 0);
+    --card-foreground: oklch(0.145 0 0);
+    --popover: oklch(1 0 0);
+    --popover-foreground: oklch(0.145 0 0);
+    --primary: oklch(0.205 0 0);
+    --primary-foreground: oklch(0.985 0 0);
+    --secondary: oklch(0.97 0 0);
+    --secondary-foreground: oklch(0.205 0 0);
+    --muted: oklch(0.97 0 0);
+    --muted-foreground: oklch(0.556 0 0);
+    --accent: oklch(0.97 0 0);
+    --accent-foreground: oklch(0.205 0 0);
+    --destructive: oklch(0.577 0.245 27.325);
+    --destructive-foreground: oklch(0.577 0.245 27.325);
+    --border: oklch(0.922 0 0);
+    --input: oklch(0.922 0 0);
+    --ring: oklch(0.87 0 0);
+    --chart-1: oklch(0.646 0.222 41.116);
+    --chart-2: oklch(0.6 0.118 184.704);
+    --chart-3: oklch(0.398 0.07 227.392);
+    --chart-4: oklch(0.828 0.189 84.429);
+    --chart-5: oklch(0.769 0.188 70.08);
+    --radius: 0.625rem;
+    --sidebar: oklch(0.985 0 0);
+    --sidebar-foreground: oklch(0.145 0 0);
+    --sidebar-primary: oklch(0.205 0 0);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.97 0 0);
+    --sidebar-accent-foreground: oklch(0.205 0 0);
+    --sidebar-border: oklch(0.922 0 0);
+    --sidebar-ring: oklch(0.87 0 0);
+
+    /* ----- TOLO Finds brand (LIGHT) ----- */
+    --tolo-green: #00873E;
+    --tolo-green-dark: #006B31;
+    --tolo-green-light: #E6F5EC;
+    --tolo-yellow: #F79E1B;
+    --tolo-yellow-light: #FEF3E0;
+
+    --tolo-dark: #1A1A1A;         /* used for text-on-light */
+    --tolo-gray: #6B7280;         /* secondary text */
+    --tolo-border: #E5E7EB;
+
+    --tolo-bg: #FFFFFF;
+    --tolo-bg-soft: #F9FAFB;
+    --tolo-surface: #FFFFFF;
+    --tolo-text: #1A1A1A;
+    --tolo-text-muted: #6B7280;
+
+    /* Map shadcn primary to TOLO green so shadcn components
+       (buttons, focus rings) match the brand out of the box. */
+    --primary: #00873E;
+    --primary-foreground: #FFFFFF;
+    --ring: #00873E;
+}
+
+/* ============================================================
+   DARK THEME
+   ============================================================ */
+.dark {
+    /* ----- shadcn defaults (kept exactly as you had) ----- */
+    --background: oklch(0.145 0 0);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.145 0 0);
+    --card-foreground: oklch(0.985 0 0);
+    --popover: oklch(0.145 0 0);
+    --popover-foreground: oklch(0.985 0 0);
+    --primary: oklch(0.985 0 0);
+    --primary-foreground: oklch(0.205 0 0);
+    --secondary: oklch(0.269 0 0);
+    --secondary-foreground: oklch(0.985 0 0);
+    --muted: oklch(0.269 0 0);
+    --muted-foreground: oklch(0.708 0 0);
+    --accent: oklch(0.269 0 0);
+    --accent-foreground: oklch(0.985 0 0);
+    --destructive: oklch(0.396 0.141 25.723);
+    --destructive-foreground: oklch(0.637 0.237 25.331);
+    --border: oklch(0.269 0 0);
+    --input: oklch(0.269 0 0);
+    --ring: oklch(0.439 0 0);
+    --chart-1: oklch(0.488 0.243 264.376);
+    --chart-2: oklch(0.696 0.17 162.48);
+    --chart-3: oklch(0.769 0.188 70.08);
+    --chart-4: oklch(0.627 0.265 303.9);
+    --chart-5: oklch(0.645 0.246 16.439);
+    --sidebar: oklch(0.205 0 0);
+    --sidebar-foreground: oklch(0.985 0 0);
+    --sidebar-primary: oklch(0.985 0 0);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.269 0 0);
+    --sidebar-accent-foreground: oklch(0.985 0 0);
+    --sidebar-border: oklch(0.269 0 0);
+    --sidebar-ring: oklch(0.439 0 0);
+
+    /* ----- TOLO Finds brand (DARK) -----
+       Slightly brighter green/yellow so they pop against dark surfaces. */
+    --tolo-green: #22B45F;         /* brighter green for dark surfaces */
+    --tolo-green-dark: #00873E;    /* keeps your primary as the "hover/deep" */
+    --tolo-green-light: #0F2A1D;   /* tinted dark green for chips/backgrounds */
+    --tolo-yellow: #FBBF48;        /* slightly brighter yellow */
+    --tolo-yellow-light: #2A2010;
+
+    --tolo-dark: #F5F5F5;          /* inverse: light text used to be dark-on-light */
+    --tolo-gray: #9CA3AF;
+    --tolo-border: #2A2A2A;
+
+    --tolo-bg: #0B0B0B;
+    --tolo-bg-soft: #141414;
+    --tolo-surface: #171717;
+    --tolo-text: #F5F5F5;
+    --tolo-text-muted: #9CA3AF;
+
+    /* Map shadcn primary to a bright TOLO green for dark mode */
+    --primary: #22B45F;
+    --primary-foreground: #052e16; /* deep green for contrast on bright button */
+    --ring: #22B45F;
+}
+
+/* ============================================================
+   BASE
+   ============================================================ */
+@layer base {
+    * {
+        @apply border-border;
+    }
+
+    html,
+    body {
+        font-family: 'Inter', 'Instrument Sans', ui-sans-serif, system-ui,
+            -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica,
+            Arial, sans-serif;
+    }
+
+    body {
+        @apply bg-background text-foreground;
+        background-color: var(--tolo-bg);
+        color: var(--tolo-text);
+    }
+
+    /* Smooth theme transitions (safe, cheap) */
+    html {
+        color-scheme: light dark;
+    }
+}
+
+/* ============================================================
+   OPTIONAL UTILITIES (use as `bg-brand-soft`, `text-brand`, etc.)
+   ============================================================ */
+@layer utilities {
+    .bg-brand          { background-color: var(--tolo-green); }
+    .bg-brand-soft     { background-color: var(--tolo-green-light); }
+    .bg-accent-brand   { background-color: var(--tolo-yellow); }
+    .text-brand        { color: var(--tolo-green); }
+    .text-brand-accent { color: var(--tolo-yellow); }
+    .border-brand      { border-color: var(--tolo-green); }
+}
+
+ .input-base {
+        width: 100%;
+        padding: 0.75rem 1rem;
+        border-radius: 0.75rem;
+        border: 1px solid var(--tolo-border);
+        background-color: var(--tolo-bg);
+        color: var(--tolo-text);
+        font-size: 0.875rem;
+        line-height: 1.25rem;
+        outline: none;
+        transition: border-color 0.15s, box-shadow 0.15s;
+    }
+
+    .input-base::placeholder {
+        color: var(--tolo-text-muted);
+    }
+
+    .input-base:focus {
+        border-color: var(--tolo-green);
+        box-shadow: 0 0 0 3px color-mix(in oklab, var(--tolo-green) 20%, transparent);
+    }
