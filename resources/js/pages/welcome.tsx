@@ -1,32 +1,46 @@
 import SiteLayout from '@/layouts/site-layout';
 import { Link } from '@inertiajs/react';
-import { useState } from 'react';
-import { FEATURED_CATEGORIES } from '@/data/categories';
+import { useState, useEffect, useRef } from 'react';
+import { useServiceCategories } from '@/hooks/useServiceCategories';
+import CategoryCard from '@/components/category-card';
+import type { Partner, BlogItem } from '@/types';
 
-export default function Welcome() {
+interface Props {
+  partners: Partner[];
+  latestBlogs: BlogItem[];
+}
+
+export default function Welcome({ partners, latestBlogs }: Props) {
   return (
     <SiteLayout title="Find Trusted Local Services in Ethiopia">
       <Hero />
       <FeaturedCategories />
       <HowItWorks />
-      <Testimonials />
+      <Partners partners={partners} />
+      <LatestBlogs blogs={latestBlogs} />
       <CTASection />
     </SiteLayout>
   );
 }
+
 /* ---------------- HERO ---------------- */
 function Hero() {
   const [query, setQuery] = useState('');
 
+  const handleSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = query.trim();
+    if (!q) return;
+    window.location.href = `/search?q=${encodeURIComponent(q)}`;
+  };
+
   return (
     <section className="relative overflow-hidden bg-gradient-to-b from-tolo-green-light to-tolo-bg">
-      {/* Background Image */}
       <div
         className="absolute inset-0 bg-cover bg-center bg-no-repeat"
         style={{ backgroundImage: "url('/images/addis.jpg')" }}
         aria-hidden="true"
       />
-      {/* Overlay for readability */}
       <div
         className="absolute inset-0 bg-gradient-to-b from-tolo-green-light/90 to-tolo-bg/95"
         aria-hidden="true"
@@ -46,10 +60,7 @@ function Hero() {
           </p>
 
           <form
-            onSubmit={e => {
-              e.preventDefault();
-              window.location.href = `/services?q=${encodeURIComponent(query)}`;
-            }}
+            onSubmit={handleSearch}
             className="mt-8 flex flex-col sm:flex-row gap-3 bg-tolo-surface rounded-2xl p-2 border border-tolo-border shadow-sm max-w-2xl"
           >
             <input
@@ -88,6 +99,8 @@ function Hero() {
 
 /* ---------------- FEATURED CATEGORIES ---------------- */
 function FeaturedCategories() {
+  const { featured, categories } = useServiceCategories();
+
   return (
     <section className="py-16 lg:py-20 bg-tolo-bg">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -101,21 +114,8 @@ function FeaturedCategories() {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-          {FEATURED_CATEGORIES.map(cat => (
-            <Link
-              key={cat.slug}
-              href={`/services/${cat.slug}`}
-              className="group bg-tolo-bg-soft border border-tolo-border rounded-2xl p-6 hover:border-tolo-green hover:shadow-lg hover:-translate-y-1 transition-all"
-            >
-              <div className="text-4xl mb-4">{cat.icon}</div>
-              <h3 className="font-bold text-lg text-tolo-text group-hover:text-tolo-green">
-                {cat.name}
-              </h3>
-              <p className="mt-2 text-sm text-tolo-text-muted leading-relaxed">{cat.description}</p>
-              <span className="inline-block mt-4 text-sm font-semibold text-tolo-green">
-                Browse →
-              </span>
-            </Link>
+          {featured.map(cat => (
+            <CategoryCard key={cat.slug} category={cat} />
           ))}
         </div>
 
@@ -124,7 +124,7 @@ function FeaturedCategories() {
             href="/services"
             className="inline-block border border-tolo-green text-tolo-green hover:bg-tolo-green hover:text-white font-semibold px-6 py-3 rounded-xl transition"
           >
-            View All 12 Categories
+            View All {categories.length} Categories
           </Link>
         </div>
       </div>
@@ -187,56 +187,184 @@ function HowItWorks() {
   );
 }
 
-/* ---------------- TESTIMONIALS ---------------- */
-const TESTIMONIALS = [
-  {
-    name: 'Hanna T.',
-    role: 'Homeowner, Bole',
-    quote:
-      'Booked a cleaner in under 5 minutes. Professional, on-time, and fairly priced. TOLO Finds is a game changer.',
-  },
-  {
-    name: 'Dawit K.',
-    role: 'Office Manager, Kazanchis',
-    quote:
-      'We use TOLO Finds for our office maintenance. Vetted providers and instant booking save us hours every week.',
-  },
-  {
-    name: 'Sara M.',
-    role: 'New Resident, Addis Ababa',
-    quote:
-      'New to the city, and finding reliable help used to be hard. Now everything is one search away.',
-  },
-];
+/* ---------------- PARTNERS CAROUSEL (dynamic) ---------------- */
+function Partners({ partners }: { partners: Partner[] }) {
+  const scrollerRef = useRef<HTMLDivElement>(null);
 
-function Testimonials() {
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el || partners.length === 0) return;
+
+    let frame: number;
+    let offset = 0;
+    const speed = 0.5;
+
+    const tick = () => {
+      offset += speed;
+      if (offset >= el.scrollWidth / 2) {
+        offset = 0;
+      }
+      el.scrollLeft = offset;
+      frame = requestAnimationFrame(tick);
+    };
+
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [partners.length]);
+
+  if (partners.length === 0) return null;
+
   return (
     <section className="py-16 lg:py-20 bg-tolo-bg">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="text-center max-w-2xl mx-auto mb-12">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mb-10">
+        <div className="text-center max-w-2xl mx-auto">
+          <span className="inline-block px-3 py-1 rounded-full bg-tolo-green-light border border-tolo-border text-xs font-semibold text-tolo-green mb-3">
+            Trusted Partners
+          </span>
           <h2 className="text-3xl sm:text-4xl font-extrabold text-tolo-text">
             Loved by Customers & Providers
           </h2>
           <p className="mt-3 text-tolo-text-muted">
-            Real stories from people using TOLO Finds every day.
+            Real stories from partners and businesses building with TOLO Finds every day.
           </p>
+        </div>
+      </div>
+
+      <div
+        ref={scrollerRef}
+        className="overflow-x-hidden whitespace-nowrap select-none"
+        style={{ scrollBehavior: 'auto' }}
+      >
+        <div className="inline-flex gap-6 px-6">
+          {[...partners, ...partners].map((p, i) => {
+            const inner = (
+              <div
+                className="shrink-0 w-64 h-40 flex items-center justify-center bg-tolo-surface border border-tolo-border rounded-2xl px-6 hover:border-tolo-green transition-colors"
+                title={p.name}
+              >
+                {p.logo_url ? (
+                  <img
+                    src={p.logo_url}
+                    alt={p.name}
+                    loading="lazy"
+                    className="max-h-28 max-w-full object-contain"
+                  />
+                ) : (
+                  <span className="text-base font-bold text-tolo-text text-center">
+                    {p.name}
+                  </span>
+                )}
+              </div>
+            );
+
+            return p.website_url ? (
+              <a
+                key={`${p.id}-${i}`}
+                href={p.website_url}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {inner}
+              </a>
+            ) : (
+              <div key={`${p.id}-${i}`}>{inner}</div>
+            );
+          })}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/* ---------------- LATEST BLOGS (dynamic) ---------------- */
+function LatestBlogs({ blogs }: { blogs: BlogItem[] }) {
+  if (blogs.length === 0) return null;
+
+  return (
+    <section className="py-16 lg:py-20 bg-tolo-green-light">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="flex items-end justify-between mb-10 flex-wrap gap-4">
+          <div>
+            <span className="inline-block px-3 py-1 rounded-full bg-tolo-surface border border-tolo-border text-xs font-semibold text-tolo-green mb-3">
+              From the Blog
+            </span>
+            <h2 className="text-3xl sm:text-4xl font-extrabold text-tolo-text">
+              Latest Insights
+            </h2>
+            <p className="mt-2 text-tolo-text-muted">
+              Tips, guides, and stories from the TOLO Finds community.
+            </p>
+          </div>
+          <Link
+            href="/blog"
+            className="text-sm font-semibold text-tolo-green hover:text-tolo-green-dark underline underline-offset-4"
+          >
+            View all articles →
+          </Link>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {TESTIMONIALS.map(t => (
-            <figure
-              key={t.name}
-              className="bg-tolo-bg-soft border border-tolo-border rounded-2xl p-6"
+          {blogs.map(post => (
+            <article
+              key={post.id}
+              className="group bg-tolo-surface border border-tolo-border rounded-2xl overflow-hidden hover:border-tolo-green hover:shadow-lg hover:-translate-y-1 transition-all flex flex-col"
             >
-              <div className="text-tolo-yellow text-lg mb-3">★★★★★</div>
-              <blockquote className="text-tolo-text text-sm leading-relaxed">
-                "{t.quote}"
-              </blockquote>
-              <figcaption className="mt-5 pt-4 border-t border-tolo-border">
-                <div className="font-semibold text-tolo-text text-sm">{t.name}</div>
-                <div className="text-xs text-tolo-text-muted">{t.role}</div>
-              </figcaption>
-            </figure>
+              <Link href={`/blog/${post.slug}`} className="block">
+                <div className="aspect-[16/10] overflow-hidden bg-tolo-bg-soft">
+                  {post.featured_image ? (
+                    <img
+                      src={post.featured_image}
+                      alt={post.title}
+                      loading="lazy"
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-tolo-green-light to-tolo-surface">
+                      <span className="text-4xl font-extrabold text-tolo-green">
+                        {post.title.charAt(0)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </Link>
+
+              <div className="p-6 flex-1 flex flex-col">
+                <div className="flex items-center gap-3 text-xs text-tolo-text-muted mb-3 flex-wrap">
+                  {post.category && (
+                    <span className="px-2 py-0.5 rounded-full bg-tolo-green-light text-tolo-green font-semibold">
+                      {post.category}
+                    </span>
+                  )}
+                  {post.date && (
+                    <span>
+                      {new Date(post.date).toLocaleDateString('en-US', {
+                        month: 'short',
+                        day: 'numeric',
+                        year: 'numeric',
+                      })}
+                    </span>
+                  )}
+                  <span>· {post.read_time} min read</span>
+                </div>
+
+                <Link href={`/blog/${post.slug}`}>
+                  <h3 className="font-bold text-lg text-tolo-text group-hover:text-tolo-green transition-colors leading-snug">
+                    {post.title}
+                  </h3>
+                </Link>
+
+                <p className="mt-2 text-sm text-tolo-text-muted leading-relaxed line-clamp-2 flex-1">
+                  {post.excerpt}
+                </p>
+
+                <Link
+                  href={`/blog/${post.slug}`}
+                  className="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-tolo-green hover:text-tolo-green-dark transition-colors"
+                >
+                  Read more →
+                </Link>
+              </div>
+            </article>
           ))}
         </div>
       </div>

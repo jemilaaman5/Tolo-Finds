@@ -30,6 +30,18 @@
             }
         </style>
 
+        @if(config('services.recaptcha.enabled') && config('services.recaptcha.site_key'))
+        <script
+            src="https://www.google.com/recaptcha/api.js?render={{ config('services.recaptcha.site_key') }}"
+            async
+            defer
+        ></script>
+    @endif
+
+    {{-- 🔥 reCAPTCHA config as meta tags (bypasses Inertia) --}}
+    <meta name="recaptcha-site-key" content="{{ config('services.recaptcha.site_key') }}">
+    <meta name="recaptcha-enabled" content="{{ config('services.recaptcha.enabled') ? 'true' : 'false' }}">
+
         <title inertia>{{ config('app.name', 'Laravel') }}</title>
 
         <link rel="icon" href="/favicon.ico" sizes="any">

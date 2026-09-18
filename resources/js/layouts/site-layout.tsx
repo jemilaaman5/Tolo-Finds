@@ -1,6 +1,7 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 import { ReactNode, useState, useEffect } from 'react';
-import { SERVICE_CATEGORIES } from '@/data/categories';
+import { useServiceCategories } from '@/hooks/useServiceCategories';
+import { useFlashToasts } from '@/hooks/useFlashToasts';
 import ThemeToggle from '@/components/theme-toggle';
 import CookieBanner from '@/components/cookie-banner';
 import CookiePreferencesModal from '@/components/cookie-preferences-modal';
@@ -13,6 +14,9 @@ interface Props {
 }
 
 export default function SiteLayout({ title, children }: Props) {
+  // 🔥 Global flash messages → SweetAlert2 toasts
+  useFlashToasts();
+
   return (
     <>
       <Head title={title} />
@@ -190,6 +194,9 @@ function Navbar() {
   const [mobileSubmenu, setMobileSubmenu] = useState<string | null>(null);
   const { url } = usePage();
 
+  // 🔥 Dynamic categories from DB via Inertia shared props
+  const { categories } = useServiceCategories();
+
   useEffect(() => {
     setMobileOpen(false);
     setOpenMenu(null);
@@ -204,7 +211,7 @@ function Navbar() {
   }, [mobileOpen]);
 
   const menus: Record<string, { label: string; href: string }[]> = {
-    Services: SERVICE_CATEGORIES.map(c => ({ label: c.name, href: `/services/${c.slug}` })),
+    Services: categories.map(c => ({ label: c.name, href: `/services/${c.slug}` })),
     Providers: [
       { label: 'Provider Guidelines', href: '/providers/guidelines' },
       { label: 'Provider FAQs', href: '/providers/faqs' },
@@ -399,7 +406,6 @@ function Navbar() {
             <MobileLink href="/about" active={url === '/about'}>About Us</MobileLink>
             <MobileLink href="/contact" active={url === '/contact'}>Contact Us</MobileLink>
 
-            {/* Mobile socials — real icons */}
             <div className="pt-5">
               <div className="text-xs text-tolo-text-muted uppercase tracking-wider mb-3">
                 Follow Us
@@ -485,7 +491,6 @@ function Footer() {
               Find Trusted. Book Easily. Get It Done.
             </p>
 
-            {/* Footer socials — real icons */}
             <div className="mt-5 flex flex-wrap gap-2">
               {SOCIALS.map(s => (
                 <SocialIcon

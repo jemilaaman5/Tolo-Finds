@@ -2,6 +2,7 @@ import SiteLayout from '@/layouts/site-layout';
 import PageHero from '@/components/page-hero';
 import Section from '@/components/section';
 import ContactForm from '@/components/contact-form';
+import { Link } from '@inertiajs/react';
 import {
   MapPin,
   Phone,
@@ -13,6 +14,7 @@ import {
   AlertTriangle,
   Navigation,
 } from 'lucide-react';
+import type { ReactNode } from 'react';
 
 export default function Contact() {
   return (
@@ -59,7 +61,6 @@ export default function Contact() {
       {/* FORM + INFO SIDE-BY-SIDE */}
       <Section alt>
         <div className="grid lg:grid-cols-5 gap-8">
-          {/* FORM (3 cols) */}
           <div className="lg:col-span-3">
             <div className="bg-tolo-surface border border-tolo-border rounded-2xl p-6 sm:p-8">
               <h2 className="text-2xl font-extrabold text-tolo-text">Send us a message</h2>
@@ -72,12 +73,8 @@ export default function Contact() {
             </div>
           </div>
 
-          {/* INFO CARDS (2 cols) */}
           <div className="lg:col-span-2 space-y-5">
-            <InfoCard
-              icon={<Building2 className="w-5 h-5" />}
-              title="Head Office"
-            >
+            <InfoCard icon={<Building2 className="w-5 h-5" />} title="Head Office">
               <p>Bole Sub-City, Woreda 03</p>
               <p>Addis Ababa, Ethiopia</p>
               <p className="pt-2 text-xs text-tolo-text-muted">
@@ -85,10 +82,7 @@ export default function Contact() {
               </p>
             </InfoCard>
 
-            <InfoCard
-              icon={<Clock className="w-5 h-5" />}
-              title="Office Hours"
-            >
+            <InfoCard icon={<Clock className="w-5 h-5" />} title="Office Hours">
               <ul className="space-y-2">
                 <li className="flex justify-between gap-4">
                   <span>Monday – Friday</span>
@@ -109,10 +103,7 @@ export default function Contact() {
               </ul>
             </InfoCard>
 
-            <InfoCard
-              icon={<AlertTriangle className="w-5 h-5" />}
-              title="Emergency & Issues"
-            >
+            <InfoCard icon={<AlertTriangle className="w-5 h-5" />} title="Emergency & Issues">
               <p>
                 For urgent booking issues, safety concerns, or provider reports, call the 24/7
                 hotline:
@@ -238,18 +229,18 @@ export default function Contact() {
             need in seconds.
           </p>
           <div className="mt-6 flex flex-col sm:flex-row gap-3 justify-center">
-            <a
+            <Link
               href="/providers/faqs"
               className="inline-block bg-tolo-green hover:bg-tolo-green-dark text-white font-semibold px-6 py-3 rounded-xl transition"
             >
               Browse FAQs
-            </a>
-            <a
+            </Link>
+            <Link
               href="/guides/how-it-works"
               className="inline-block border border-tolo-green text-tolo-green hover:bg-tolo-green hover:text-white font-semibold px-6 py-3 rounded-xl transition"
             >
               How It Works
-            </a>
+            </Link>
           </div>
         </div>
       </Section>
@@ -266,7 +257,7 @@ function QuickCard({
   hint,
   href,
 }: {
-  icon: React.ReactNode;
+  icon: ReactNode;
   label: string;
   value: string;
   hint?: string;
@@ -298,9 +289,9 @@ function InfoCard({
   title,
   children,
 }: {
-  icon: React.ReactNode;
+  icon: ReactNode;
   title: string;
-  children: React.ReactNode;
+  children: ReactNode;
 }) {
   return (
     <div className="bg-tolo-surface border border-tolo-border rounded-2xl p-6">
