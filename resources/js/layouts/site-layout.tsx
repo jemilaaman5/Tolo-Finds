@@ -213,7 +213,6 @@ function Navbar() {
   const menus: Record<string, { label: string; href: string }[]> = {
     Services: categories.map(c => ({ label: c.name, href: `/services/${c.slug}` })),
     Providers: [
-      { label: 'Provider Guidelines', href: '/providers/guidelines' },
       { label: 'Provider FAQs', href: '/providers/faqs' },
       { label: 'Become a Provider', href: '/providers/register' },
     ],
@@ -228,12 +227,13 @@ function Navbar() {
       <header className="sticky top-0 z-50 bg-tolo-bg border-b border-tolo-border">
         <div className="w-full max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-10">
           <div className="flex items-center justify-between h-20">
-            <Link href="/" className="flex items-center gap-2 shrink-0">
-              <span className="text-3xl font-extrabold tracking-tight">
-                <span className="text-tolo-green">TOLO</span>{' '}
-                <span className="text-tolo-yellow">Finds</span>
-              </span>
-            </Link>
+<Link href="/" className="flex items-center gap-2 shrink-0">
+  <img
+    src="/logo.png"
+    alt="TOLO Finds"
+    className="h-10 w-auto object-contain"
+  />
+</Link>
 
             <nav className="hidden xl:flex items-center gap-1">
               <NavItem href="/" label="Home" />
@@ -483,10 +483,11 @@ function Footer() {
       <div className="w-full max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-10 py-14">
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-8">
           <div className="col-span-2 lg:col-span-1">
-            <div className="text-2xl font-extrabold">
-              <span className="text-tolo-green">TOLO</span>{' '}
-              <span className="text-tolo-yellow">Finds</span>
-            </div>
+           <img
+  src="/logo.png"
+  alt="TOLO Finds"
+  className="h-9 w-auto object-contain"
+/>
             <p className="mt-3 text-sm text-tolo-text-muted leading-relaxed">
               Find Trusted. Book Easily. Get It Done.
             </p>
@@ -509,7 +510,6 @@ function Footer() {
             links={[
               ['Home', '/'],
               ['Services', '/services'],
-              ['Providers', '/providers/guidelines'],
               ['Guides', '/guides/how-it-works'],
               ['Blog', '/blog'],
               ['About', '/about'],

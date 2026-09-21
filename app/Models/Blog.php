@@ -50,7 +50,7 @@ class Blog extends Model
         });
 
         static::updating(function (self $model) {
-            if ($model->isDirty('title') && empty($model->slug)) {
+            if ($model->isDirty('title')) {
                 $model->slug = Str::slug($model->title);
             }
         });
@@ -89,27 +89,62 @@ class Blog extends Model
         $this->increment('views');
     }
 
+    public function featuredImageUrl(): ?string
+    {
+        if (! $this->featured_image) {
+            return null;
+        }
+
+        return str_starts_with($this->featured_image, 'http')
+            ? $this->featured_image
+            : asset('storage/' . $this->featured_image);
+    }
+
     /**
- * Shape this blog for the frontend (Inertia props).
- */
-public function toFrontendArray(): array
-{
-    return [
-        'id'             => $this->id,
-        'slug'           => $this->slug,
-        'title'          => $this->title,
-        'excerpt'        => $this->excerpt ?? '',
-        'featured_image' => $this->featured_image
-            ? (str_starts_with($this->featured_image, 'http')
-                ? $this->featured_image
-                : asset('storage/' . $this->featured_image))
-            : null,
-        'date'           => $this->published_at?->toDateString(),
-        'read_time'      => (int) $this->read_time,
-        'category'       => $this->category?->name,
-        'category_slug'  => $this->category?->slug,
-        'views'          => (int) $this->views,
-        'is_featured'    => (bool) $this->is_featured,
-    ];
-}
+     * Shape for public/front-facing pages.
+     */
+    public function toFrontendArray(): array
+    {
+        return [
+            'id'             => $this->id,
+            'slug'           => $this->slug,
+            'title'          => $this->title,
+            'excerpt'        => $this->excerpt ?? '',
+            'featured_image' => $this->featuredImageUrl(),
+            'date'           => $this->published_at?->toDateString(),
+            'read_time'      => (int) $this->read_time,
+            'category'       => $this->category?->name,
+            'category_slug'  => $this->category?->slug,
+            'views'          => (int) $this->views,
+            'is_featured'    => (bool) $this->is_featured,
+        ];
+    }
+
+    /**
+     * Shape for admin management pages.
+     */
+    public function toAdminArray(): array
+    {
+        return [
+            'id'                 => $this->id,
+            'title'              => $this->title,
+            'slug'               => $this->slug,
+            'excerpt'            => $this->excerpt ?? '',
+            'content'            => $this->content ?? '',
+            'featured_image'     => $this->featured_image,
+            'featured_image_url' => $this->featuredImageUrl(),
+            'blog_category_id'   => $this->blog_category_id,
+            'category'           => $this->category?->only(['id', 'name']),
+            'author_id'          => $this->author_id,
+            'author'             => $this->author?->only(['id', 'name']),
+            'tags'               => $this->tags ?? [],
+            'read_time'          => (int) $this->read_time,
+            'views'              => (int) $this->views,
+            'is_featured'        => (bool) $this->is_featured,
+            'allow_comments'     => (bool) $this->allow_comments,
+            'status'             => $this->status,
+            'published_at'       => $this->published_at?->toIso8601String(),
+            'created_at'         => $this->created_at?->toIso8601String(),
+        ];
+    }
 }

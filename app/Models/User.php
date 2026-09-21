@@ -9,6 +9,10 @@ use Illuminate\Notifications\Notifiable;
 use Laravel\Fortify\TwoFactorAuthenticatable;
 use Spatie\Permission\Traits\HasRoles;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
+
+/* Inside the class, next to blogs(): */
+
 
 
 class User extends Authenticatable
@@ -57,4 +61,24 @@ class User extends Authenticatable
     {
         return $this->hasMany(Blog::class, 'author_id');
     }
+
+
+
+
+
+    
+public function provider(): HasOne
+{
+    return $this->hasOne(Provider::class);
+}
+
+public function isProvider(): bool
+{
+    return $this->hasRole('provider') && $this->provider !== null;
+}
+
+public function hasApprovedProviderProfile(): bool
+{
+    return $this->provider?->isApproved() ?? false;
+}
 }

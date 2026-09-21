@@ -7,6 +7,10 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Str;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+/* Inside the class, next to category(): */
+
 
 class Service extends Model
 {
@@ -47,13 +51,23 @@ class Service extends Model
         });
 
         static::updating(function (self $model) {
-            if ($model->isDirty('title') && empty($model->slug)) {
+            if ($model->isDirty('title')) {
                 $model->slug = Str::slug($model->title);
             }
         });
     }
 
     /* ---------------- Relationships ---------------- */
+
+    public function providers(): HasMany
+{
+    return $this->hasMany(Provider::class);
+}
+
+public function activeProviders(): HasMany
+{
+    return $this->providers()->where('status', 'approved');
+}
 
     public function category(): BelongsTo
     {
@@ -77,26 +91,61 @@ class Service extends Model
         return $query->orderBy('sort_order')->orderBy('title');
     }
 
+    /* ---------------- Helpers ---------------- */
+
+    public function featuredImageUrl(): ?string
+    {
+        if (! $this->featured_image) {
+            return null;
+        }
+
+        return str_starts_with($this->featured_image, 'http')
+            ? $this->featured_image
+            : asset('storage/' . $this->featured_image);
+    }
+
     /**
- * Shape a service for the frontend.
- */
-public function toFrontendArray(): array
-{
-    return [
-        'id'             => $this->id,
-        'slug'           => $this->slug,
-        'title'          => $this->title,
-        'description'    => $this->description ?? '',
-        'featured_image' => $this->featured_image
-            ? (str_starts_with($this->featured_image, 'http')
-                ? $this->featured_image
-                : asset('storage/' . $this->featured_image))
-            : null,
-        'price'          => $this->price !== null ? (float) $this->price : null,
-        'price_type'     => $this->price_type,
-        'features'       => $this->features ?? [],
-        'technologies'   => $this->technologies ?? [],
-        'is_featured'    => (bool) $this->is_featured,
-    ];
-}
+     * Shape for public/frontend pages.
+     */
+    public function toFrontendArray(): array
+    {
+        return [
+            'id'             => $this->id,
+            'slug'           => $this->slug,
+            'title'          => $this->title,
+            'description'    => $this->description ?? '',
+            'featured_image' => $this->featuredImageUrl(),
+            'price'          => $this->price !== null ? (float) $this->price : null,
+            'price_type'     => $this->price_type,
+            'features'       => $this->features ?? [],
+            'technologies'   => $this->technologies ?? [],
+            'is_featured'    => (bool) $this->is_featured,
+        ];
+    }
+
+    /**
+     * Shape for admin management pages.
+     */
+    public function toAdminArray(): array
+    {
+        return [
+            'id'                 => $this->id,
+            'title'              => $this->title,
+            'slug'               => $this->slug,
+            'description'        => $this->description ?? '',
+            'featured_image'     => $this->featured_image,
+            'featured_image_url' => $this->featuredImageUrl(),
+            'gallery'            => $this->gallery ?? [],
+            'service_category_id'=> $this->service_category_id,
+            'category'           => $this->category?->only(['id', 'name']),
+            'price'              => $this->price !== null ? (float) $this->price : null,
+            'price_type'         => $this->price_type,
+            'features'           => $this->features ?? [],
+            'technologies'       => $this->technologies ?? [],
+            'is_featured'        => (bool) $this->is_featured,
+            'sort_order'         => (int) $this->sort_order,
+            'status'             => (bool) $this->status,
+            'created_at'         => $this->created_at?->toIso8601String(),
+        ];
+    }
 }

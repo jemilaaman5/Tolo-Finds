@@ -13,7 +13,7 @@ import {
 import { dashboard } from '@/routes';
 import { type NavItem } from '@/types';
 import { Link, usePage } from '@inertiajs/react';
-import { BookOpen, Folder, LayoutGrid, Users, FileText } from 'lucide-react';
+import { BookOpen, Folder, LayoutGrid, Users,ClipboardList, PlusCircle, Wrench, Briefcase, FilePlus2, FileText, HistoryIcon, MegaphoneIcon, UserCog2Icon, MailIcon, BuildingIcon } from 'lucide-react';
 import AppLogo from './app-logo';
 
 // Define a type that includes an optional permission string
@@ -27,23 +27,80 @@ const mainNavItems: ProtectedNavItem[] = [
         href: dashboard(),
         icon: LayoutGrid,
     },
+
+
+
     {
-        title: 'Users',
-        href: '/users',
-        icon: Users,
-        permission: 'view users', // Matches your DB screenshot
-    },
-        {
-        title: 'Manage accounts',
-        href: '/manage-accounts',
-        icon: Users,
-        permission: 'manage-accounts', // Matches your DB screenshot
-    },
+    title: 'New Applications',
+    href: '/new-applications',
+    icon: FilePlus2,
+    permission: 'new application',
+},
+
+{
+    title: 'Corporate Onboarding',
+    href: '/client-onboarding',
+    icon: BuildingIcon
+    // permission: 'client management',   ← optional
+},
+
+
+{
+    title: 'Blog Management',
+    href: '/blog-management',
+    icon: FileText,
+    // permission: 'blog management',   ← commented while wiring
+},
+{
+    title: 'Service Management',
+    href: '/service-management',
+    icon: Briefcase,
+    // permission: 'service management',   ← commented while wiring
+},
+
+{
+    title: 'New Request',
+    href: '/new-request',
+    icon: PlusCircle,
+    // permission: 'new request',   ← commented while wiring
+},
+{
+    title: 'Service Request',
+    href: '/service-request',
+    icon: Wrench,
+    // permission: 'service request',   ← commented while wiring
+},
+
+{
+    title: 'Client Management',
+    href: '/client-management',
+    icon: Users,
+    // permission: 'client management',   ← commented while wiring
+},
+{
+    title: 'Provider Management',
+    href: '/provider-management',
+    icon: UserCog2Icon,
+    // permission: 'provider management',   ← commented while wiring
+},
+    {
+    title: 'Advertisement',
+    href: '/advertisement',
+    icon: MegaphoneIcon,
+    // permission: 'advertisement',   ← commented while wiring
+},
+
+{
+    title: 'Contact Messages',
+    href: '/contact-messages',
+    icon: MailIcon,
+    // permission: 'view contact messages',   ← commented while wiring
+},
     {
         title: 'Reports',
         href: '/reports',
         icon: FileText,
-        permission: 'view reports', // Matches your DB screenshot
+    // permission: 'view reports',   ← commented while wiring
     },
 ];
 

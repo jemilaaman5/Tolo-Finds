@@ -17,6 +17,7 @@ Route::group([
         $router->resource('roles', RoleController::class);
 $router->resource('permissions', PermissionController::class);
         Route::resource('users', \App\Admin\Controllers\UserController::class);
-
-
+$router->resource('service-categories', ServiceCategoryController::class);
+$router->resource('partners', PartnerController::class);
+$router->resource('blog-categories', BlogCategoryController::class);
 });

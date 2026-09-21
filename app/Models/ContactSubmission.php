@@ -20,12 +20,22 @@ class ContactSubmission extends Model
         'status',
         'is_read',
         'replied_at',
+        'assigned_to',
+        'priority',
+        'notes',
     ];
 
     protected $casts = [
         'is_read'    => 'boolean',
         'replied_at' => 'datetime',
     ];
+
+    /* ---------------- Relationships ---------------- */
+
+    public function assignedUser(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+    {
+        return $this->belongsTo(User::class, 'assigned_to');
+    }
 
     /* ---------------- Scopes ---------------- */
 
@@ -39,14 +49,21 @@ class ContactSubmission extends Model
         return $query->where('is_read', false);
     }
 
+    public function scopeArchived($query)
+    {
+        return $query->where('status', 'archived');
+    }
+
     /* ---------------- Helpers ---------------- */
 
     public function markAsRead(): void
     {
-        $this->update([
-            'is_read' => true,
-            'status'  => $this->status === 'new' ? 'read' : $this->status,
-        ]);
+        if (! $this->is_read) {
+            $this->update([
+                'is_read' => true,
+                'status'  => $this->status === 'new' ? 'read' : $this->status,
+            ]);
+        }
     }
 
     public function markAsReplied(): void
@@ -56,5 +73,27 @@ class ContactSubmission extends Model
             'is_read'    => true,
             'replied_at' => now(),
         ]);
+    }
+
+    public function toAdminArray(): array
+    {
+        return [
+            'id'            => $this->id,
+            'name'          => $this->name,
+            'email'         => $this->email,
+            'phone'         => $this->phone,
+            'company'       => $this->company,
+            'subject'       => $this->subject,
+            'message'       => $this->message,
+            'status'        => $this->status,
+            'is_read'       => (bool) $this->is_read,
+            'priority'      => $this->priority ?? 'normal',
+            'notes'         => $this->notes,
+            'assigned_to'   => $this->assigned_to,
+            'assigned_user' => $this->assignedUser?->only(['id', 'name']),
+            'replied_at'    => $this->replied_at?->toIso8601String(),
+            'created_at'    => $this->created_at?->toIso8601String(),
+            'updated_at'    => $this->updated_at?->toIso8601String(),
+        ];
     }
 }
