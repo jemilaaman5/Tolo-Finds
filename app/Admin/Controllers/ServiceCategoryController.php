@@ -19,37 +19,41 @@ class ServiceCategoryController extends AdminController
         $grid->model()->ordered();
 
         $grid->column('id', __('ID'))->sortable();
-        $grid->column('sort_order', __('Sort Order'))->text()->sortable();
-        
-        // Display image path/URL as plain text or use ->display() if you want an HTML tag
+        $grid->column('sort_order', __('Sort Order'))->sortable();
+
         $grid->column('image', __('Image'))->display(function ($image) {
-            return $image ? "<img src='".(str_starts_with($image, 'http') ? $image : asset('storage/' . $image))."' width='40' />" : __('No Image');
+            if (! $image) {
+                return '<span class="text-muted">No Image</span>';
+            }
+            $url = str_starts_with($image, 'http')
+                ? $image
+                : asset('storage/' . $image);
+
+            return "<img src='{$url}' style='width:44px; height:44px; object-fit:cover; border-radius:6px;' />";
         });
-        
+
         $grid->column('name', __('Name'))->sortable()->searchable();
-        $grid->column('slug', __('Slug'));
-        
+        $grid->column('slug', __('Slug'))->hide();
+
         $grid->column('status', __('Active'))->switch([
             'on'  => ['value' => 1, 'text' => 'YES', 'color' => 'primary'],
-            'off' => ['value' => 0, 'text' => 'NO', 'color' => 'default'],
+            'off' => ['value' => 0, 'text' => 'NO',  'color' => 'default'],
         ]);
 
-        $grid->column('created_at', __('Created At'))->display(function ($createdAt) {
-            return date('Y-m-d H:i', strtotime($createdAt));
-        });
+        $grid->column('created_at', __('Created At'))->display(
+            fn ($v) => date('Y-m-d H:i', strtotime($v))
+        );
 
         $grid->filter(function ($filter) {
             $filter->disableIdFilter();
             $filter->like('name', __('Name'));
-            $filter->equal('status', __('Status'))->select([
-                1 => 'Active',
-                0 => 'Inactive',
-            ]);
+            $filter->equal('status', __('Status'))->select([1 => 'Active', 0 => 'Inactive']);
         });
 
         return $grid;
     }
-protected function detail($id)
+
+    protected function detail($id)
     {
         $show = new Show(ServiceCategory::findOrFail($id));
 
@@ -57,12 +61,11 @@ protected function detail($id)
         $show->field('name', __('Name'));
         $show->field('slug', __('Slug'));
         $show->field('description', __('Description'));
-        $show->field('image', __('Image'));
+
+        $show->field('image', __('Image'))->image(); // renders <img> tag
+
         $show->field('sort_order', __('Sort Order'));
-        
-        // Corrected: closed the label function properly before calling ->using()
         $show->field('status', __('Status'))->using([0 => 'Inactive', 1 => 'Active']);
-        
         $show->field('created_at', __('Created At'));
         $show->field('updated_at', __('Updated At'));
 
@@ -73,28 +76,30 @@ protected function detail($id)
     {
         $form = new Form(new ServiceCategory());
 
-        $form->text('name', __('Name'))->rules('required|max:255');
-        
+        $form->text('name', __('Name'))
+            ->rules('required|max:255');
+
         $form->text('slug', __('Slug'))
-             ->help('Leave empty to generate automatically from the name.')
-             ->rules('nullable|max:255');
+            ->help('Leave empty to auto-generate from the name.')
+            ->rules('nullable|max:255');
 
         $form->textarea('description', __('Description'));
 
-        // Replaced image uploader with a text field to avoid Intervention Image dependency
-        $form->text('image', __('Image Path or URL'))
-             ->help('Enter the storage path or external URL for the image.')
-             ->rules('nullable|max:255');
+        // ✅ Real upload — no Intervention Image needed
+        $form->image('image', __('Image'))
+            ->uniqueName()
+            ->move('service-categories')
+            ->help('JPG / PNG / WEBP · max 2 MB. Saved to storage/app/public/service-categories/')
+            ->rules('nullable|image|max:2048');
 
         $form->number('sort_order', __('Sort Order'))
-             ->default(0)
-             ->rules('required|integer');
+            ->default(0)
+            ->rules('required|integer|min:0');
 
-        $form->switch('status', __('Active Status'))
-             ->default(1);
+        $form->switch('status', __('Active Status'))->default(1);
 
         $form->saving(function (Form $form) {
-            if (empty($form->slug) && !empty($form->name)) {
+            if (empty($form->slug) && ! empty($form->name)) {
                 $form->slug = \Illuminate\Support\Str::slug($form->name);
             }
         });

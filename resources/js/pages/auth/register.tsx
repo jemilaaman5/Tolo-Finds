@@ -1,7 +1,8 @@
 import { login } from '@/routes';
 import { store } from '@/routes/register';
-import { Form, Head, usePage } from '@inertiajs/react';
-import { useState } from 'react';
+import { Form, Head } from '@inertiajs/react';
+import { useRef, useState } from 'react';
+import ReCAPTCHA from 'react-google-recaptcha';
 import { Eye, EyeOff, Check, Wrench, Briefcase } from 'lucide-react';
 
 import InputError from '@/components/input-error';
@@ -19,8 +20,15 @@ interface Role {
   name: string;
 }
 
+interface RecaptchaConfig {
+  enabled: boolean;
+  site_key: string | null;
+}
+
 interface RegisterProps {
-  roles: Role[];
+  roles?: Role[];
+  intent?: string | null;
+  recaptcha?: RecaptchaConfig;
 }
 
 interface FormValues {
@@ -38,6 +46,7 @@ interface FieldErrors {
   password_confirmation?: string;
   accept_terms?: string;
   role?: string;
+  'g-recaptcha-response'?: string;
 }
 
 /* ────────── Validation ────────── */
@@ -130,9 +139,13 @@ const ROLE_HINTS: Record<number, string> = {
 
 /* ────────── Page ────────── */
 
-export default function Register({ roles = [] }: RegisterProps) {
-  const { url } = usePage();
-  const intent = new URLSearchParams(url.split('?')[1] ?? '').get('intent');
+export default function Register({
+  roles = [],
+  intent = null,
+  recaptcha = { enabled: false, site_key: null },
+}: RegisterProps) {
+  const recaptchaRef = useRef<ReCAPTCHA>(null);
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
 
   const [values, setValues] = useState<FormValues>(() => ({
     name: '',
@@ -175,6 +188,12 @@ export default function Register({ roles = [] }: RegisterProps) {
 
   const strength = passwordStrength(values.password);
 
+  const captchaRequired = recaptcha.enabled && !!recaptcha.site_key;
+  const canSubmit =
+    acceptTerms &&
+    !!values.role &&
+    (!captchaRequired || !!captchaToken);
+
   return (
     <AuthShell
       title="Create your account"
@@ -198,6 +217,16 @@ export default function Register({ roles = [] }: RegisterProps) {
         onSubmit={(e) => {
           const allErrors = validate(values, acceptTerms);
           setErrors(allErrors);
+
+          if (captchaRequired && !captchaToken) {
+            setErrors((prev) => ({
+              ...prev,
+              'g-recaptcha-response': 'Please complete the reCAPTCHA challenge.',
+            }));
+            e.preventDefault();
+            return;
+          }
+
           setTouched({
             name: true,
             email: true,
@@ -205,6 +234,7 @@ export default function Register({ roles = [] }: RegisterProps) {
             password_confirmation: true,
             role: true,
           });
+
           if (Object.keys(allErrors).length > 0) {
             e.preventDefault();
           }
@@ -223,6 +253,9 @@ export default function Register({ roles = [] }: RegisterProps) {
             ...(serverErrors.accept_terms && {
               accept_terms: serverErrors.accept_terms,
             }),
+            ...(serverErrors['g-recaptcha-response'] && {
+              'g-recaptcha-response': serverErrors['g-recaptcha-response'],
+            }),
           };
 
           return (
@@ -238,6 +271,11 @@ export default function Register({ roles = [] }: RegisterProps) {
               />
               <input type="hidden" name="accept_terms" value={acceptTerms ? '1' : '0'} />
               <input type="hidden" name="role" value={values.role} />
+              <input
+                type="hidden"
+                name="g-recaptcha-response"
+                value={captchaToken ?? ''}
+              />
 
               {/* ─── Role selector ─── */}
               <div className="grid gap-2">
@@ -301,7 +339,7 @@ export default function Register({ roles = [] }: RegisterProps) {
                   value={values.name}
                   onChange={(e) => update('name', e.target.value)}
                   onBlur={() => blur('name')}
-                  placeholder="Abebe Kebede"
+                  placeholder="Your Full Name"
                   aria-invalid={!!merged.name}
                 />
                 <InputError message={merged.name} />
@@ -319,7 +357,7 @@ export default function Register({ roles = [] }: RegisterProps) {
                   value={values.email}
                   onChange={(e) => update('email', e.target.value)}
                   onBlur={() => blur('email')}
-                  placeholder="you@example.com"
+                  placeholder="Your Email"
                   aria-invalid={!!merged.email}
                 />
                 <InputError message={merged.email} />
@@ -453,16 +491,49 @@ export default function Register({ roles = [] }: RegisterProps) {
                 )}
               </div>
 
+              {/* ─── reCAPTCHA v2 widget ─── */}
+              {captchaRequired && (
+                <div className="pt-1">
+                  <ReCAPTCHA
+                    ref={recaptchaRef}
+                    sitekey={recaptcha.site_key as string}
+                    onChange={(token) => {
+                      setCaptchaToken(token);
+                      if (token) {
+                        setErrors((prev) => {
+                          const next = { ...prev };
+                          delete next['g-recaptcha-response'];
+                          return next;
+                        });
+                      }
+                    }}
+                    onExpired={() => setCaptchaToken(null)}
+                    onErrored={() => setCaptchaToken(null)}
+                  />
+                  {merged['g-recaptcha-response'] && (
+                    <p className="mt-1.5 text-xs text-red-500">
+                      {merged['g-recaptcha-response']}
+                    </p>
+                  )}
+                </div>
+              )}
+
               <Button
                 type="submit"
                 className="mt-2 w-full bg-tolo-green hover:bg-tolo-green-dark text-white font-semibold h-11 disabled:opacity-60"
                 tabIndex={6}
-                disabled={processing || !acceptTerms || !values.role}
+                disabled={processing || !canSubmit}
                 data-test="register-user-button"
               >
                 {processing && <Spinner />}
                 Create account
               </Button>
+
+              {captchaRequired && !captchaToken && acceptTerms && values.role && (
+                <p className="text-xs text-tolo-text-muted text-center">
+                  Please complete the reCAPTCHA challenge to continue.
+                </p>
+              )}
             </>
           );
         }}

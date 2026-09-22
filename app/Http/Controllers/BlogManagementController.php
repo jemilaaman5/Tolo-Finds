@@ -16,9 +16,9 @@ class BlogManagementController extends Controller
     public function index(Request $request): Response
     {
         $search   = trim((string) $request->get('search', ''));
-        $status   = $request->get('status', 'all');   // all | draft | published | archived
-        $category = $request->get('category');        // category id or null
-        $sort     = $request->get('sort', 'latest');  // latest | oldest | title | views
+        $status   = $request->get('status', 'all');
+        $category = $request->get('category');
+        $sort     = $request->get('sort', 'latest');
 
         $query = Blog::query()->with(['category:id,name', 'author:id,name']);
 
@@ -57,9 +57,7 @@ class BlogManagementController extends Controller
                 'category' => $category,
                 'sort'     => $sort,
             ],
-            'categories' => BlogCategory::orderBy('name')
-                ->get(['id', 'name'])
-                ->toArray(),
+            'categories' => BlogCategory::orderBy('name')->get(['id', 'name'])->toArray(),
             'stats' => [
                 'total'     => Blog::count(),
                 'published' => Blog::where('status', 'published')->count(),
@@ -107,7 +105,6 @@ class BlogManagementController extends Controller
         $data = $this->validated($request, $blog->id);
 
         if ($request->hasFile('featured_image_file')) {
-            // delete old file
             if ($blog->featured_image && ! str_starts_with($blog->featured_image, 'http')) {
                 Storage::disk('public')->delete($blog->featured_image);
             }
@@ -139,41 +136,37 @@ class BlogManagementController extends Controller
     protected function validated(Request $request, ?int $ignoreId = null): array
     {
         $data = $request->validate([
-            'title'            => ['required', 'string', 'max:255'],
-            'slug'             => [
+            'title'               => ['required', 'string', 'max:255'],
+            'slug'                => [
                 'nullable', 'string', 'max:255',
                 Rule::unique('blogs', 'slug')->ignore($ignoreId),
             ],
-            'excerpt'          => ['nullable', 'string', 'max:1000'],
-            'content'          => ['required', 'string'],
-            'featured_image'   => ['nullable', 'string', 'max:2048'],
+            'excerpt'             => ['nullable', 'string', 'max:1000'],
+            'content'             => ['required', 'string'],
+            'featured_image'      => ['nullable', 'string', 'max:2048'],
             'featured_image_file' => ['nullable', 'image', 'max:4096'],
-            'blog_category_id' => ['nullable', 'exists:blog_categories,id'],
-            'tags'             => ['nullable', 'array'],
-            'tags.*'           => ['string', 'max:50'],
-            'read_time'        => ['nullable', 'integer', 'min:0', 'max:600'],
-            'is_featured'      => ['boolean'],
-            'allow_comments'   => ['boolean'],
-            'status'           => ['required', Rule::in(['draft', 'published', 'archived'])],
-            'published_at'     => ['nullable', 'date'],
+            'blog_category_id'    => ['nullable', 'exists:blog_categories,id'],
+            'tags'                => ['nullable', 'array'],
+            'tags.*'              => ['string', 'max:50'],
+            'read_time'           => ['nullable', 'integer', 'min:0', 'max:600'],
+            'is_featured'         => ['boolean'],
+            'allow_comments'      => ['boolean'],
+            'status'              => ['required', Rule::in(['draft', 'published', 'archived'])],
+            'published_at'        => ['nullable', 'date'],
         ]);
 
-        // Normalize slug
         $data['slug'] = ! empty($data['slug'])
             ? Str::slug($data['slug'])
             : Str::slug($data['title']);
 
-        // Auto-set published_at when publishing
         if ($data['status'] === 'published' && empty($data['published_at'])) {
             $data['published_at'] = now();
         }
 
-        // Auto-clear published_at if saving as draft
         if ($data['status'] === 'draft') {
             $data['published_at'] = null;
         }
 
-        // Auto-estimate read time if not supplied
         if (empty($data['read_time'])) {
             $words = str_word_count(strip_tags($data['content'] ?? ''));
             $data['read_time'] = max(1, (int) ceil($words / 200));

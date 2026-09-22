@@ -2,6 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Mail\ApplicationApprovedMail;
+use App\Mail\ApplicationRejectedMail;
+use App\Mail\ApplicationSubmittedMail;
+use App\Models\Notification;
 use App\Models\Provider;
 use App\Models\ProviderDocument;
 use App\Models\Service;
@@ -9,33 +13,70 @@ use App\Models\ServiceCategory;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 
+
 class NewApplicationController extends Controller
 {
+    /* ================================================================
+       PUBLIC — PROVIDER SIDE
+       ================================================================ */
+
     /**
-     * Show the onboarding wizard (resumes at the last completed step).
+     * Show the onboarding wizard.
+     * Enforces "one application per user" unless rejected.
      */
     public function index()
     {
         $user = Auth::user();
 
-        $provider = Provider::firstOrCreate(
-            ['user_id' => $user->id],
-            ['status' => 'pending']
-        );
+        $provider = Provider::where('user_id', $user->id)->first();
+
+        // 🔒 Block: already applied and not rejected
+        if ($provider && in_array($provider->status, ['under_review', 'approved'], true)) {
+            return redirect()
+                ->route('new-applications.status')
+                ->with('info', 'You have already submitted an application.');
+        }
+
+        // First time — create a draft
+        if (! $provider) {
+            $provider = Provider::create([
+                'user_id' => $user->id,
+                'status'  => 'pending',
+            ]);
+        }
 
         $provider->load(['documents', 'paymentMethods', 'primaryPaymentMethod']);
 
         return Inertia::render('NewApplications/Index', [
             'provider'   => $this->transformProvider($provider),
             'services'   => $this->getServicesGroupedByCategory(),
-            'cities'     => $this->getEthiopianCities(),
-            'subCities'  => $this->getAddisAbabaSubCities(),
+            'locations'  => $this->getEthiopianLocations(),
+            'authUser'   => [
+                'id'    => $user->id,
+                'name'  => $user->name,
+                'email' => $user->email,
+            ],
             'resumeStep' => $this->computeResumeStep($provider),
             'status'     => $provider->status,
+        ]);
+    }
+
+    /**
+     * Simple status page for users who already applied.
+     */
+    public function status()
+    {
+        $user = Auth::user();
+        $provider = Provider::where('user_id', $user->id)->firstOrFail();
+
+        return Inertia::render('NewApplications/Status', [
+            'provider' => $this->transformProvider($provider),
         ]);
     }
 
@@ -47,8 +88,6 @@ class NewApplicationController extends Controller
         $user = Auth::user();
         $provider = Provider::where('user_id', $user->id)->firstOrFail();
 
-        // Block edits ONLY when under review or already approved.
-        // Rejected applications CAN be edited so the provider can fix and resubmit.
         abort_if(
             in_array($provider->status, ['under_review', 'approved'], true),
             403,
@@ -70,12 +109,6 @@ class NewApplicationController extends Controller
                 default => throw new \InvalidArgumentException("Unknown step: {$step}"),
             };
         });
-
-        // Auto-clear the previous rejection reason once the provider starts fixing things.
-        if ($provider->status === 'rejected' && $provider->rejection_reason) {
-            // We keep the reason visible in the UI, but if you want to clear it here, uncomment:
-            // $provider->update(['status' => 'pending', 'rejection_reason' => null]);
-        }
 
         return back()->with('success', "Step {$step} saved.");
     }
@@ -105,7 +138,6 @@ class NewApplicationController extends Controller
         ]);
 
         $path = $request->file('file')->store("provider-documents/{$provider->id}", 'local');
-
         $singleSlot = in_array($validated['type'], ['id_front', 'id_back', 'selfie_with_id']);
 
         if ($singleSlot) {
@@ -150,14 +182,13 @@ class NewApplicationController extends Controller
 
     /**
      * Submit the application for review.
+     * 🔔 HR (in-app) + provider (in-app + email).
      */
     public function submit(Request $request)
     {
         $user = Auth::user();
         $provider = Provider::where('user_id', $user->id)->firstOrFail();
 
-        // Only block if already under review or approved.
-        // Rejected providers ARE allowed to resubmit.
         abort_if(
             in_array($provider->status, ['under_review', 'approved'], true),
             403,
@@ -173,13 +204,138 @@ class NewApplicationController extends Controller
         $provider->update([
             'status'           => 'under_review',
             'submitted_at'     => now(),
-            'rejection_reason' => null,   // clear the old reason on resubmit
+            'rejection_reason' => null,
             'approved_at'      => null,
             'reviewed_by'      => null,
         ]);
 
-        return redirect()->route('new-applications.index')
+        // 🔔 1. Notify HR role (in-app) → links to provider management page
+        Notification::send([
+            'scope'       => 'role',
+            'target_role' => 'HR',
+            'title'       => 'New Provider Application',
+            'message'     => "{$user->name} submitted a provider application for review.",
+            'type'        => 'info',
+            'href'        => "provider-management/{$provider->id}",
+            'user_id'     => null,
+        ]);
+
+        // 🔔 2. In-app notification for the provider → links to their status page
+        Notification::send([
+            'scope'          => 'user',
+            'target_user_id' => $user->id,
+            'title'          => 'Application Submitted',
+            'message'        => "Your provider application has been submitted for review. We'll notify you within 24–48 hours.",
+            'type'           => 'info',
+            'href'           => 'new-applications/status',
+            'user_id'        => null,
+        ]);
+
+        // 📧 3. Email the provider
+        try {
+            Mail::to($user->email)->send(new ApplicationSubmittedMail($provider, $user));
+        } catch (\Exception $e) {
+            Log::error('Failed to send provider application email: ' . $e->getMessage());
+        }
+
+        return redirect()->route('new-applications.status')
             ->with('success', 'Your application has been submitted for review.');
+    }
+
+    /* ================================================================
+       HR / ADMIN ACTIONS
+       ================================================================ */
+
+    /**
+     * Approve a provider application (HR action).
+     * 🔔 Notifies the provider in-app + email.
+     */
+    public function approve(Request $request, Provider $provider)
+    {
+        abort_unless(
+            $provider->status === 'under_review',
+            422,
+            'Only applications under review can be approved.'
+        );
+
+        $provider->update([
+            'status'           => 'approved',
+            'approved_at'      => now(),
+            'reviewed_by'      => Auth::id(),
+            'rejection_reason' => null,
+        ]);
+
+        $providerUser = $provider->user;
+
+        // 🔔 In-app notification for the provider
+        Notification::send([
+            'scope'          => 'user',
+            'target_user_id' => $providerUser->id,
+            'title'          => 'Application Approved 🎉',
+            'message'        => 'Your provider application has been approved. You can now receive bookings!',
+            'type'           => 'info',
+            'href'           => 'new-applications/status',
+            'user_id'        => Auth::id(),
+        ]);
+
+        // 📧 Email the provider
+        try {
+            Mail::to($providerUser->email)->send(
+                new ApplicationApprovedMail($provider, $providerUser)
+            );
+        } catch (\Exception $e) {
+            Log::error('Failed to send approval email: ' . $e->getMessage());
+        }
+
+        return back()->with('success', 'Application approved and provider notified.');
+    }
+
+    /**
+     * Reject a provider application (HR action).
+     * 🔔 Notifies the provider in-app + email.
+     */
+    public function reject(Request $request, Provider $provider)
+    {
+        $data = $request->validate([
+            'rejection_reason' => ['required', 'string', 'min:10', 'max:2000'],
+        ]);
+
+        abort_unless(
+            in_array($provider->status, ['pending', 'under_review'], true),
+            422,
+            'Only pending or under-review applications can be rejected.'
+        );
+
+        $provider->update([
+            'status'           => 'rejected',
+            'rejection_reason' => $data['rejection_reason'],
+            'reviewed_by'      => Auth::id(),
+            'approved_at'      => null,
+        ]);
+
+        $providerUser = $provider->user;
+
+        // 🔔 In-app notification for the provider
+        Notification::send([
+            'scope'          => 'user',
+            'target_user_id' => $providerUser->id,
+            'title'          => 'Application Rejected',
+            'message'        => 'Your provider application was rejected. Please review the reason and resubmit.',
+            'type'           => 'info',
+            'href'           => 'new-applications/status',
+            'user_id'        => Auth::id(),
+        ]);
+
+        // 📧 Email the provider
+        try {
+            Mail::to($providerUser->email)->send(
+                new ApplicationRejectedMail($provider, $providerUser, $data['rejection_reason'])
+            );
+        } catch (\Exception $e) {
+            Log::error('Failed to send rejection email: ' . $e->getMessage());
+        }
+
+        return back()->with('success', 'Application rejected and provider notified.');
     }
 
     /* ================================================================
@@ -188,9 +344,7 @@ class NewApplicationController extends Controller
 
     private function saveStep1Account(Provider $provider, array $data): void
     {
-        if (! empty($data['full_name'])) {
-            $provider->user->update(['name' => $data['full_name']]);
-        }
+        $provider->user->update(['name' => $data['full_name']]);
     }
 
     private function saveStep2Identity(Provider $provider, array $data): void
@@ -347,7 +501,7 @@ class NewApplicationController extends Controller
         return [
             'id'                 => $provider->id,
             'status'             => $provider->status,
-            'rejection_reason'   => $provider->rejection_reason,   // 👈 surfaced to UI
+            'rejection_reason'   => $provider->rejection_reason,
             'submitted_at'       => $provider->submitted_at?->toIso8601String(),
             'approved_at'        => $provider->approved_at?->toIso8601String(),
 
@@ -427,17 +581,31 @@ class NewApplicationController extends Controller
             ->all();
     }
 
-    private function getEthiopianCities(): array
-    {
-        return ['Addis Ababa', 'Adama', 'Bahir Dar', 'Dire Dawa', 'Gondar', 'Hawassa', 'Jimma', 'Mekelle'];
-    }
-
-    private function getAddisAbabaSubCities(): array
+    /**
+     * 🗺️ Ethiopian locations — structured: city => [subCities]
+     */
+    private function getEthiopianLocations(): array
     {
         return [
-            'Addis Ketema', 'Akaky Kaliti', 'Arada', 'Bole', 'Gullele',
-            'Kirkos', 'Kolfe Keranio', 'Lideta', 'Nifas Silk-Lafto',
-            'Yeka', 'Lemi Kura',
+            'Addis Ababa' => [
+                'Addis Ketema', 'Akaky Kaliti', 'Arada', 'Bole', 'Gullele',
+                'Kirkos', 'Kolfe Keranio', 'Lideta', 'Nifas Silk-Lafto',
+                'Yeka', 'Lemi Kura',
+            ],
+            'Adama' => ['Adaama', 'Bole', 'Dembel', 'Franko', 'Wonji'],
+            'Bahir Dar' => ['Belay Zeleke', 'Fasilo', 'Gish Abay', 'Tana', 'Zenzelima'],
+            'Dire Dawa' => ['Ashewa', 'Biyo Awale', 'Debech', 'Ganda Gara', 'Legehare'],
+            'Gondar' => ['Arada', 'Fasil', 'Janamora', 'Maraki', 'Samuna Ber'],
+            'Hawassa' => ['Addis Ketema', 'Bahile Adarash', 'Hayk Dar', 'Mehal Ketema', 'Tabor'],
+            'Jimma' => ['Bishishe', 'Bosa Addis', 'Hermata', 'Mendera', 'Sokoru'],
+            'Mekelle' => ['Adi Haqi', 'Ayder', 'Hadnet', 'Hawelti', 'Kedamay Weyane'],
+            'Dessie' => ['Buanbuawuha', 'Ginbot 20', 'Menaharia', 'Segno Gebeya'],
+            'Jijiga' => ['Aweday', 'Fafan', 'Kebribeyah', 'Suldan'],
+            'Shashamane' => ['Alelu', 'Kuyera', 'Sheshamane', 'Wondo'],
+            'Bishoftu' => ['Bishoftu', 'Chelekleka', 'Hora', 'Koka'],
+            'Arba Minch' => ['Abaya', 'Chamo', 'Kulfo', 'Sikela'],
+            'Harar' => ['Amir Nur', 'Abadir', 'Jugol', 'Shenkor'],
+            'Sodo' => ['Bosa', 'Damot', 'Sodo', 'Wolaita'],
         ];
     }
 }

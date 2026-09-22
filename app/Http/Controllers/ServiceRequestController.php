@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\CorporateClient;
 use App\Models\CorporateServiceRequest;
+use App\Models\Notification;
 use App\Models\Service;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -148,6 +149,21 @@ class ServiceRequestController extends Controller
 
             DB::commit();
 
+            // 🔔 Notify the Marketing role (in-app only)
+            Notification::send([
+                'scope'       => 'role',
+                'target_role' => 'Marketing',
+                'title'       => $validated['status'] === 'submitted'
+                    ? 'New Corporate Service Request'
+                    : 'Corporate Request Drafted',
+                'message'     => $validated['status'] === 'submitted'
+                    ? "{$client->company_name} submitted request {$req->request_code} for {$req->service_title_snapshot}."
+                    : "{$client->company_name} drafted request {$req->request_code} for {$req->service_title_snapshot}.",
+                'type'        => 'info',
+                'href'        => "service-request/{$req->request_id}",
+                'user_id'     => null,
+            ]);
+
             return redirect()
                 ->route('service-request.show', $req->request_id)
                 ->with('success', "Request {$req->request_code} " .
@@ -242,6 +258,9 @@ class ServiceRequestController extends Controller
         try {
             $service = Service::with('category')->findOrFail($validated['service_id']);
 
+            $wasDraft = $req->status === 'draft';
+            $becomingSubmitted = $validated['status'] === 'submitted';
+
             $req->update([
                 'service_id'             => $service->id,
                 'service_title_snapshot' => $service->title,
@@ -260,6 +279,19 @@ class ServiceRequestController extends Controller
             ]);
 
             DB::commit();
+
+            // 🔔 Notify Marketing only when the draft is actually submitted
+            if ($wasDraft && $becomingSubmitted) {
+                Notification::send([
+                    'scope'       => 'role',
+                    'target_role' => 'Marketing',
+                    'title'       => 'New Corporate Service Request',
+                    'message'     => "{$client->company_name} submitted request {$req->request_code} for {$req->service_title_snapshot}.",
+                    'type'        => 'info',
+                    'href'        => "service-request/{$req->request_id}",
+                    'user_id'     => null,
+                ]);
+            }
 
             return redirect()
                 ->route('service-request.show', $req->request_id)
@@ -293,6 +325,17 @@ class ServiceRequestController extends Controller
         $req->update([
             'status'       => 'submitted',
             'submitted_at' => now(),
+        ]);
+
+        // 🔔 Notify the Marketing role
+        Notification::send([
+            'scope'       => 'role',
+            'target_role' => 'Marketing',
+            'title'       => 'New Corporate Service Request',
+            'message'     => "{$client->company_name} submitted request {$req->request_code} for {$req->service_title_snapshot}.",
+            'type'        => 'info',
+            'href'        => "service-request/{$req->request_id}",
+            'user_id'     => null,
         ]);
 
         return back()->with('success', "Request {$req->request_code} submitted for review.");

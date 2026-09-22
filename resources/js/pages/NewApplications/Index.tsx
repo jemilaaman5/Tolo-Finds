@@ -36,9 +36,9 @@ interface Document {
 interface ProviderData {
     id: number;
     status: string;
-    rejection_reason: string | null;   // 👈 new
-    submitted_at: string | null;       // 👈 new
-    approved_at: string | null;        // 👈 new
+    rejection_reason: string | null;
+    submitted_at: string | null;
+    approved_at: string | null;
 
     id_type: string | null;
     id_number: string | null;
@@ -73,11 +73,20 @@ interface ProviderData {
     consents: Record<string, boolean>;
 }
 
+interface AuthUser {
+    id: number;
+    name: string;
+    email: string;
+}
+
+// 🗺️ Structured: city name → array of sub-cities
+type Locations = Record<string, string[]>;
+
 interface Props {
     provider: ProviderData;
     services: Category[];
-    cities: string[];
-    subCities: string[];
+    locations: Locations;   // 👈 replaces cities + subCities
+    authUser: AuthUser;     // 👈 for auto-fill
     resumeStep: number;
     status: string;
 }
@@ -93,8 +102,6 @@ const STEPS = [
     { id: 6, title: 'Payment',      icon: CreditCard },
     { id: 7, title: 'Review',       icon: FileCheck },
 ];
-
-/* ─── SweetAlert2 helpers ─── */
 
 function toastSaved(step: number) {
     Swal.fire({
@@ -134,8 +141,8 @@ function escapeHtml(s: string) {
 export default function NewApplicationIndex({
     provider,
     services,
-    cities,
-    subCities,
+    locations,
+    authUser,
     resumeStep,
     status,
 }: Props) {
@@ -145,7 +152,6 @@ export default function NewApplicationIndex({
     const isApproved  = status === 'approved';
     const isRejected  = status === 'rejected';
 
-    // 🔔 Pop a modal on first render if the application was rejected.
     useEffect(() => {
         if (isRejected && provider.rejection_reason) {
             Swal.fire({
@@ -172,9 +178,7 @@ export default function NewApplicationIndex({
         <AppLayout breadcrumbs={[{ title: 'Provider Application', href: '/new-applications' }]}>
             <Head title="Provider Application" />
 
-            <div className="mx-auto max-w-6xl p-4 md:p-6">
-                {/* ─── Status banners ─── */}
-
+            <div className="mx-auto max-w-7xl p-4 md:p-6">
                 {isApproved && (
                     <div className="mb-6 rounded-xl border border-green-300 bg-green-50 p-4 dark:border-green-900 dark:bg-green-950/40">
                         <p className="text-sm font-semibold text-green-700 dark:text-green-300">
@@ -197,7 +201,6 @@ export default function NewApplicationIndex({
                     </div>
                 )}
 
-                {/* ─── REJECTED banner with reason ─── */}
                 {isRejected && (
                     <div className="mb-6 rounded-xl border border-red-300 bg-red-50 p-5 dark:border-red-900 dark:bg-red-950/40">
                         <div className="flex items-start gap-3">
@@ -207,8 +210,7 @@ export default function NewApplicationIndex({
                                     Your application was rejected
                                 </p>
                                 <p className="mt-1 text-sm text-red-700/80 dark:text-red-400/80">
-                                    Please review the reason below, make the requested
-                                    changes, and resubmit.
+                                    Please review the reason below, make the requested changes, and resubmit.
                                 </p>
 
                                 {provider.rejection_reason ? (
@@ -230,8 +232,51 @@ export default function NewApplicationIndex({
                     </div>
                 )}
 
-                <div className="grid gap-8 lg:grid-cols-[260px_1fr]">
-                    {/* Sidebar */}
+                {/* ─── 3-column layout: Guide | Steps | Form ─── */}
+                <div className="grid gap-6 lg:grid-cols-[260px_240px_1fr]">
+                    {/* ─── Column 1: How-to guide ─── */}
+                    <aside className="hidden lg:block lg:sticky lg:top-24 lg:self-start">
+                        <div className="rounded-2xl border border-border bg-card p-5">
+                            <h3 className="mb-3 text-sm font-bold uppercase tracking-wider text-primary">
+                                📋 How to fill this form
+                            </h3>
+                            <ol className="space-y-3 text-xs leading-relaxed text-muted-foreground">
+                                <li>
+                                    <strong className="text-foreground">Step 1 – Account:</strong>{' '}
+                                    Confirm your display name exactly as it appears on your ID.
+                                </li>
+                                <li>
+                                    <strong className="text-foreground">Step 2 – Identity:</strong>{' '}
+                                    Upload clear photos of your ID (front &amp; back) and a selfie holding the ID.
+                                </li>
+                                <li>
+                                    <strong className="text-foreground">Step 3 – Service:</strong>{' '}
+                                    Pick <em>one</em> category and <em>one</em> service. You can add more after approval.
+                                </li>
+                                <li>
+                                    <strong className="text-foreground">Step 4 – Area &amp; Hours:</strong>{' '}
+                                    Set how far you'll travel and your working days.
+                                </li>
+                                <li>
+                                    <strong className="text-foreground">Step 5 – Pricing:</strong>{' '}
+                                    Choose hourly, per-job, or quote-only.
+                                </li>
+                                <li>
+                                    <strong className="text-foreground">Step 6 – Payment:</strong>{' '}
+                                    Use an account in your own name.
+                                </li>
+                                <li>
+                                    <strong className="text-foreground">Step 7 – Review:</strong>{' '}
+                                    Read carefully and accept all terms.
+                                </li>
+                            </ol>
+                            <div className="mt-4 rounded-lg bg-primary/5 p-3 text-[11px] text-primary">
+                                ⏱️ Review takes 24–48 hours. You'll get an email once approved.
+                            </div>
+                        </div>
+                    </aside>
+
+                    {/* ─── Column 2: Progress steps ─── */}
                     <aside className="lg:sticky lg:top-24 lg:self-start">
                         <div className="rounded-2xl border border-border bg-card p-5">
                             <div className="mb-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
@@ -273,11 +318,7 @@ export default function NewApplicationIndex({
                                                             : 'bg-border text-muted-foreground'
                                                     }`}
                                                 >
-                                                    {done ? (
-                                                        <Check className="h-4 w-4" />
-                                                    ) : (
-                                                        <Icon className="h-4 w-4" />
-                                                    )}
+                                                    {done ? <Check className="h-4 w-4" /> : <Icon className="h-4 w-4" />}
                                                 </span>
                                                 <span>{s.title}</span>
                                             </button>
@@ -288,30 +329,42 @@ export default function NewApplicationIndex({
 
                             <div className="mt-6 flex items-start gap-2 border-t border-border pt-5 text-xs text-muted-foreground">
                                 <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                                <span>
-                                    Your data is encrypted and reviewed only by authorized staff.
-                                </span>
+                                <span>Your data is encrypted and reviewed only by authorized staff.</span>
                             </div>
                         </div>
                     </aside>
 
-                    {/* Form panel */}
+                    {/* ─── Column 3: Form panel ─── */}
                     <div className="rounded-2xl border border-border bg-card p-6 sm:p-8">
                         <header className="mb-6">
                             <h2 className="text-2xl font-extrabold">{STEPS[step - 1].title}</h2>
-                            <p className="mt-1 text-sm text-muted-foreground">
-                                {stepDescription(step)}
-                            </p>
+                            <p className="mt-1 text-sm text-muted-foreground">{stepDescription(step)}</p>
                         </header>
 
                         {step === 1 && (
-                            <StepAccount provider={provider} onSaved={() => setStep(2)} readOnly={isSubmitted} />
+                            <StepAccount
+                                authUser={authUser}
+                                onSaved={() => setStep(2)}
+                                readOnly={isSubmitted}
+                            />
                         )}
                         {step === 2 && (
-                            <StepIdentity provider={provider} cities={cities} subCities={subCities} onSaved={() => setStep(3)} onBack={() => setStep(1)} readOnly={isSubmitted} />
+                            <StepIdentity
+                                provider={provider}
+                                locations={locations}
+                                onSaved={() => setStep(3)}
+                                onBack={() => setStep(1)}
+                                readOnly={isSubmitted}
+                            />
                         )}
                         {step === 3 && (
-                            <StepService provider={provider} categories={services} onSaved={() => setStep(4)} onBack={() => setStep(2)} readOnly={isSubmitted} />
+                            <StepService
+                                provider={provider}
+                                categories={services}
+                                onSaved={() => setStep(4)}
+                                onBack={() => setStep(2)}
+                                readOnly={isSubmitted}
+                            />
                         )}
                         {step === 4 && (
                             <StepArea provider={provider} onSaved={() => setStep(5)} onBack={() => setStep(3)} readOnly={isSubmitted} />
@@ -336,11 +389,19 @@ export default function NewApplicationIndex({
    STEP COMPONENTS
    ══════════════════════════════════════════════════════════════ */
 
-function StepAccount({ onSaved, readOnly }: any) {
+function StepAccount({ onSaved, readOnly, authUser }: any) {
     const { data, setData, post, processing, errors } = useForm({
         step: 1,
-        full_name: '',
+        full_name: authUser?.name ?? '',
     });
+
+    // 👇 If authUser changes (e.g. after refresh), keep the field in sync
+    useEffect(() => {
+        if (authUser?.name && !data.full_name) {
+            setData('full_name', authUser.name);
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [authUser]);
 
     const submit = (e: React.FormEvent) => {
         e.preventDefault();
@@ -353,7 +414,7 @@ function StepAccount({ onSaved, readOnly }: any) {
     return (
         <form onSubmit={submit} className="space-y-5">
             <InfoBanner>
-                Your login details were set during registration. Confirm your display name and continue.
+                Your name must match your ID. It will be visible to customers on your profile.
             </InfoBanner>
 
             <Field label="Full Name (as it will appear to customers)" required error={errors.full_name}>
@@ -372,7 +433,9 @@ function StepAccount({ onSaved, readOnly }: any) {
     );
 }
 
-function StepIdentity({ provider, cities, subCities, onSaved, onBack, readOnly }: any) {
+function StepIdentity({ provider, locations, onSaved, onBack, readOnly }: any) {
+    const cityNames = Object.keys(locations);
+
     const { data, setData, post, processing, errors } = useForm({
         step: 2,
         id_type: provider.id_type ?? '',
@@ -382,8 +445,17 @@ function StepIdentity({ provider, cities, subCities, onSaved, onBack, readOnly }
         address_line: provider.address_line ?? '',
         sub_city: provider.sub_city ?? '',
         woreda: provider.woreda ?? '',
-        city: provider.city ?? 'Addis Ababa',
+        city: provider.city ?? cityNames[0] ?? 'Addis Ababa',
     });
+
+    // 🗺️ When city changes, reset sub_city if it's not in the new list
+    const availableSubCities: string[] = locations[data.city] ?? [];
+    useEffect(() => {
+        if (data.sub_city && !availableSubCities.includes(data.sub_city)) {
+            setData('sub_city', '');
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [data.city]);
 
     const submit = (e: React.FormEvent) => {
         e.preventDefault();
@@ -433,13 +505,13 @@ function StepIdentity({ provider, cities, subCities, onSaved, onBack, readOnly }
             <div className="grid gap-4 sm:grid-cols-3">
                 <Field label="City" required error={errors.city}>
                     <select value={data.city} onChange={(e) => setData('city', e.target.value)} className="input-base" disabled={readOnly}>
-                        {cities.map((c: string) => <option key={c} value={c}>{c}</option>)}
+                        {cityNames.map((c) => <option key={c} value={c}>{c}</option>)}
                     </select>
                 </Field>
                 <Field label="Sub-City" required error={errors.sub_city}>
                     <select value={data.sub_city} onChange={(e) => setData('sub_city', e.target.value)} className="input-base" disabled={readOnly}>
                         <option value="">Choose…</option>
-                        {subCities.map((s: string) => <option key={s} value={s}>{s}</option>)}
+                        {availableSubCities.map((s) => <option key={s} value={s}>{s}</option>)}
                     </select>
                 </Field>
                 <Field label="Woreda" required error={errors.woreda}>

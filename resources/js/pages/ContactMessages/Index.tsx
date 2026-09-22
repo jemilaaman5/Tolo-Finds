@@ -6,18 +6,14 @@ import {
     Search,
     Mail,
     MailOpen,
-    Trash2,
     Eye,
-    Circle,
-    Archive,
     Reply,
     AlertTriangle,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import Swal from 'sweetalert2';
 
-type MessageStatus = 'new' | 'read' | 'replied' | 'archived' | 'spam';
-type MessagePriority = 'low' | 'normal' | 'high' | 'urgent';
+type MessageStatus = 'new' | 'read' | 'replied' | 'closed' | 'spam';
 
 interface MessageRow {
     id: number;
@@ -29,8 +25,7 @@ interface MessageRow {
     message: string;
     status: MessageStatus;
     is_read: boolean;
-    priority: MessagePriority;
-    assigned_user: { id: number; name: string } | null;
+    priority: 'low' | 'normal' | 'high' | 'urgent';
     replied_at: string | null;
     created_at: string;
 }
@@ -57,10 +52,9 @@ interface Props {
     filters: {
         search: string;
         status: string;
-        priority: string;
         sort: string;
     };
-    stats: { total: number; unread: number; new: number; replied: number };
+    stats: { total: number; unread: number; new: number; replied: number; spam: number };
 }
 
 interface PageProps {
@@ -68,11 +62,7 @@ interface PageProps {
     [key: string]: unknown;
 }
 
-export default function ContactMessagesIndex({
-    messages,
-    filters,
-    stats,
-}: Props) {
+export default function ContactMessagesIndex({ messages, filters, stats }: Props) {
     const [search, setSearch] = useState(filters.search);
     const { flash } = usePage<PageProps>().props;
 
@@ -103,57 +93,28 @@ export default function ContactMessagesIndex({
     }, [flash?.success, flash?.error]);
 
     const applyFilters = (patch: Partial<Props['filters']>) => {
-        router.get(
-            '/contact-messages',
-            { ...filters, ...patch },
-            { preserveScroll: true, replace: true },
-        );
+        router.get('/contact-messages', { ...filters, ...patch }, { preserveScroll: true, replace: true });
     };
 
-    const destroy = async (msg: MessageRow) => {
+    const markSpam = async (msg: MessageRow) => {
         const result = await Swal.fire({
-            title: 'Delete this message?',
-            text: `From ${msg.name} — this cannot be undone.`,
+            title: 'Mark as spam?',
+            text: `Message from ${msg.name} will be marked as spam.`,
             icon: 'warning',
             showCancelButton: true,
-            confirmButtonText: 'Yes, delete it',
+            confirmButtonText: 'Yes, mark as spam',
             cancelButtonText: 'Cancel',
-            confirmButtonColor: '#dc2626',
+            confirmButtonColor: '#ea580c',
             cancelButtonColor: '#6b7280',
             reverseButtons: true,
-            focusCancel: true,
         });
         if (!result.isConfirmed) return;
 
-        router.delete(`/contact-messages/${msg.id}`, {
-            preserveScroll: true,
-            onSuccess: () =>
-                Swal.fire({
-                    icon: 'success',
-                    title: 'Deleted!',
-                    text: 'The message has been removed.',
-                    confirmButtonColor: '#16a34a',
-                    timer: 1800,
-                    timerProgressBar: true,
-                }),
-        });
-    };
-
-    const quickAction = (
-        msg: MessageRow,
-        action: 'mark-read' | 'mark-replied' | 'mark-unread' | 'archive',
-    ) => {
-        router.post(
-            `/contact-messages/${msg.id}/${action}`,
-            {},
-            { preserveScroll: true },
-        );
+        router.post(`/contact-messages/${msg.id}/mark-spam`, {}, { preserveScroll: true });
     };
 
     return (
-        <AppLayout
-            breadcrumbs={[{ title: 'Contact Messages', href: '/contact-messages' }]}
-        >
+        <AppLayout breadcrumbs={[{ title: 'Contact Messages', href: '/contact-messages' }]}>
             <Head title="Contact Messages" />
 
             <div className="space-y-6 p-4 md:p-6">
@@ -168,12 +129,13 @@ export default function ContactMessagesIndex({
                 </div>
 
                 {/* Stats */}
-                <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+                <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
                     {[
                         { label: 'Total', value: stats.total },
                         { label: 'Unread', value: stats.unread },
                         { label: 'New', value: stats.new },
                         { label: 'Replied', value: stats.replied },
+                        { label: 'Spam', value: stats.spam },
                     ].map((s) => (
                         <div key={s.label} className="rounded-lg border p-4">
                             <p className="text-xs text-muted-foreground">{s.label}</p>
@@ -209,7 +171,6 @@ export default function ContactMessagesIndex({
                         <option value="new">New</option>
                         <option value="read">Read</option>
                         <option value="replied">Replied</option>
-                        <option value="archived">Archived</option>
                         <option value="spam">Spam</option>
                     </select>
 
@@ -224,144 +185,102 @@ export default function ContactMessagesIndex({
                     </select>
                 </div>
 
-                {/* List */}
-                <div className="overflow-hidden rounded-lg border divide-y">
-                    {messages.data.length === 0 ? (
-                        <div className="p-16 text-center text-muted-foreground">
-                            No messages found.
-                        </div>
-                    ) : (
-                        messages.data.map((m) => (
-                            <div
-                                key={m.id}
-                                className={`flex items-start gap-4 p-4 transition-colors hover:bg-muted/40 ${
-                                    !m.is_read ? 'bg-accent/30' : ''
-                                }`}
-                            >
-                                {/* Icon */}
-                                <div className="mt-0.5 shrink-0">
-                                    {m.is_read ? (
-                                        <MailOpen className="h-5 w-5 text-muted-foreground" />
-                                    ) : (
-                                        <Mail className="h-5 w-5 text-primary" />
-                                    )}
-                                </div>
-
-                                {/* Body */}
-                                <div className="min-w-0 flex-1">
-                                    <div className="flex flex-wrap items-center gap-2">
-                                        <p className="truncate font-semibold">
-                                            {m.name}
-                                        </p>
-                                        {!m.is_read && (
-                                            <Circle className="h-2 w-2 fill-primary text-primary" />
-                                        )}
-                                        <span className="text-xs text-muted-foreground">
-                                            &lt;{m.email}&gt;
-                                        </span>
-                                        <StatusBadge status={m.status} />
-                                        <PriorityBadge priority={m.priority} />
-                                    </div>
-
-                                    <p className="mt-1 truncate text-sm font-medium">
-                                        {m.subject || '(no subject)'}
-                                    </p>
-                                    <p className="mt-0.5 line-clamp-2 text-sm text-muted-foreground">
-                                        {m.message}
-                                    </p>
-
-                                    <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-                                        <span>{formatDate(m.created_at)}</span>
-                                        {m.company && <span>• {m.company}</span>}
-                                        {m.phone && <span>• {m.phone}</span>}
-                                        {m.assigned_user && (
-                                            <span>• Assigned to {m.assigned_user.name}</span>
-                                        )}
-                                    </div>
-                                </div>
-
-                                {/* Actions */}
-                                <div className="flex shrink-0 flex-col gap-1 sm:flex-row">
-                                    <Link href={`/contact-messages/${m.id}`}>
-                                        <Button variant="ghost" size="sm" title="View">
-                                            <Eye className="h-4 w-4" />
-                                        </Button>
-                                    </Link>
-
-                                    {!m.is_read ? (
-                                        <Button
-                                            variant="ghost"
-                                            size="sm"
-                                            title="Mark as read"
-                                            onClick={() => quickAction(m, 'mark-read')}
+                {/* Table */}
+                <div className="overflow-hidden rounded-lg border">
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-sm">
+                            <thead className="border-b bg-muted/50">
+                                <tr>
+                                    <th className="px-4 py-3 text-left font-medium">Status</th>
+                                    <th className="px-4 py-3 text-left font-medium">From</th>
+                                    <th className="px-4 py-3 text-left font-medium">Subject</th>
+                                    <th className="px-4 py-3 text-left font-medium">Date</th>
+                                    <th className="px-4 py-3 text-right font-medium">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y">
+                                {messages.data.length === 0 ? (
+                                    <tr>
+                                        <td colSpan={5} className="px-4 py-16 text-center text-muted-foreground">
+                                            No messages found.
+                                        </td>
+                                    </tr>
+                                ) : (
+                                    messages.data.map((m) => (
+                                        <tr
+                                            key={m.id}
+                                            className={`transition-colors hover:bg-muted/40 ${
+                                                !m.is_read ? 'bg-accent/30 font-medium' : ''
+                                            }`}
                                         >
-                                            <MailOpen className="h-4 w-4" />
-                                        </Button>
-                                    ) : (
-                                        <Button
-                                            variant="ghost"
-                                            size="sm"
-                                            title="Mark as unread"
-                                            onClick={() => quickAction(m, 'mark-unread')}
-                                        >
-                                            <Mail className="h-4 w-4" />
-                                        </Button>
-                                    )}
+                                            <td className="px-4 py-3">
+                                                <div className="flex items-center gap-2">
+                                                    {m.is_read ? (
+                                                        <MailOpen className="h-4 w-4 text-muted-foreground" />
+                                                    ) : (
+                                                        <Mail className="h-4 w-4 text-primary" />
+                                                    )}
+                                                    <StatusBadge status={m.status} />
+                                                </div>
+                                            </td>
+                                            <td className="px-4 py-3">
+                                                <div className="flex flex-col">
+                                                    <span className="font-medium">{m.name}</span>
+                                                    <span className="text-xs text-muted-foreground">{m.email}</span>
+                                                </div>
+                                            </td>
+                                            <td className="max-w-[300px] px-4 py-3">
+                                                <p className="truncate">{m.subject || '(no subject)'}</p>
+                                                <p className="truncate text-xs text-muted-foreground">{m.message}</p>
+                                            </td>
+                                            <td className="whitespace-nowrap px-4 py-3 text-xs text-muted-foreground">
+                                                {formatDate(m.created_at)}
+                                            </td>
+                                            <td className="px-4 py-3">
+                                                <div className="flex justify-end gap-1">
+                                                    {/* View Detail */}
+                                                    <Link href={`/contact-messages/${m.id}`}>
+                                                        <Button variant="ghost" size="sm" title="View detail">
+                                                            <Eye className="h-4 w-4" />
+                                                        </Button>
+                                                    </Link>
 
-                                    {m.status !== 'replied' && (
-                                        <Button
-                                            variant="ghost"
-                                            size="sm"
-                                            title="Mark as replied"
-                                            onClick={() => quickAction(m, 'mark-replied')}
-                                        >
-                                            <Reply className="h-4 w-4" />
-                                        </Button>
-                                    )}
+                                                    {/* Reply */}
+                                                    <Link href={`/contact-messages/${m.id}?reply=1`}>
+                                                        <Button variant="ghost" size="sm" title="Reply">
+                                                            <Reply className="h-4 w-4" />
+                                                        </Button>
+                                                    </Link>
 
-                                    {m.status !== 'archived' && (
-                                        <Button
-                                            variant="ghost"
-                                            size="sm"
-                                            title="Archive"
-                                            onClick={() => quickAction(m, 'archive')}
-                                        >
-                                            <Archive className="h-4 w-4" />
-                                        </Button>
-                                    )}
-
-                                    <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        title="Delete"
-                                        className="text-red-500 hover:text-red-700"
-                                        onClick={() => destroy(m)}
-                                    >
-                                        <Trash2 className="h-4 w-4" />
-                                    </Button>
-                                </div>
-                            </div>
-                        ))
-                    )}
+                                                    {/* Spam */}
+                                                    {m.status !== 'spam' && (
+                                                        <Button
+                                                            variant="ghost"
+                                                            size="sm"
+                                                            title="Mark as spam"
+                                                            className="text-orange-500 hover:text-orange-700"
+                                                            onClick={() => markSpam(m)}
+                                                        >
+                                                            <AlertTriangle className="h-4 w-4" />
+                                                        </Button>
+                                                    )}
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    ))
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
 
                 {/* Pagination */}
                 {messages.last_page > 1 && (
                     <div className="flex flex-col items-center gap-2">
                         <p className="text-xs text-muted-foreground">
-                            Showing{' '}
-                            <span className="font-medium text-foreground">
-                                {messages.from ?? 0}
-                            </span>{' '}
-                            to{' '}
-                            <span className="font-medium text-foreground">
-                                {messages.to ?? 0}
-                            </span>{' '}
-                            of{' '}
-                            <span className="font-medium text-foreground">
-                                {messages.total}
-                            </span>{' '}
-                            results
+                            Showing <span className="font-medium text-foreground">{messages.from ?? 0}</span> to{' '}
+                            <span className="font-medium text-foreground">{messages.to ?? 0}</span> of{' '}
+                            <span className="font-medium text-foreground">{messages.total}</span> results
                         </p>
 
                         <div className="flex flex-wrap justify-center gap-1">
@@ -422,7 +341,7 @@ function StatusBadge({ status }: { status: MessageStatus }) {
         new: 'bg-blue-100 text-blue-800',
         read: 'bg-gray-100 text-gray-700',
         replied: 'bg-green-100 text-green-800',
-        archived: 'bg-yellow-100 text-yellow-800',
+        closed: 'bg-yellow-100 text-yellow-800',
         spam: 'bg-red-100 text-red-800',
     };
     return (
@@ -432,28 +351,6 @@ function StatusBadge({ status }: { status: MessageStatus }) {
             }`}
         >
             {status}
-        </span>
-    );
-}
-
-function PriorityBadge({ priority }: { priority: MessagePriority }) {
-    const map: Record<MessagePriority, string> = {
-        low: 'bg-slate-100 text-slate-700',
-        normal: 'bg-slate-100 text-slate-700',
-        high: 'bg-orange-100 text-orange-800',
-        urgent: 'bg-red-100 text-red-800',
-    };
-    if (priority === 'normal' || priority === 'low') {
-        return null; // don't clutter normal/low
-    }
-    return (
-        <span
-            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide ${
-                map[priority]
-            }`}
-        >
-            <AlertTriangle className="h-3 w-3" />
-            {priority}
         </span>
     );
 }

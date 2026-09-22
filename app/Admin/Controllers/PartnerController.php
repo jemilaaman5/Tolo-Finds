@@ -20,14 +20,16 @@ class PartnerController extends AdminController
 
         $grid->column('id', __('ID'))->sortable();
         $grid->column('sort_order', __('Sort Order'))->text()->sortable();
-        
+
         $grid->column('logo', __('Logo'))->display(function ($logo) {
-            return $logo ? "<img src='".(str_starts_with($logo, 'http') ? $logo : asset('storage/' . $logo))."' width='40' />" : __('No Logo');
+            return $logo
+                ? "<img src='".(str_starts_with($logo, 'http') ? $logo : asset('storage/' . $logo))."' width='40' style='border-radius:6px; object-fit:contain;' />"
+                : __('No Logo');
         });
-        
+
         $grid->column('name', __('Name'))->sortable()->searchable();
         $grid->column('partnership_type', __('Type'))->sortable();
-        
+
         $grid->column('is_featured', __('Featured'))->switch([
             'on'  => ['value' => 1, 'text' => 'YES', 'color' => 'success'],
             'off' => ['value' => 0, 'text' => 'NO', 'color' => 'default'],
@@ -66,8 +68,8 @@ class PartnerController extends AdminController
         $show->field('id', __('ID'));
         $show->field('name', __('Name'));
         $show->field('slug', __('Slug'));
-        $show->field('logo', __('Logo Path or URL'));
-        $show->field('website_url', __('Website URL'));
+        $show->field('logo', __('Logo'))->image();
+        $show->field('website_url', __('Website URL'))->link();
         $show->field('partnership_type', __('Partnership Type'));
         $show->field('description', __('Description'));
         $show->field('since_date', __('Since Date'));
@@ -85,14 +87,17 @@ class PartnerController extends AdminController
         $form = new Form(new Partner());
 
         $form->text('name', __('Name'))->rules('required|max:255');
-        
+
         $form->text('slug', __('Slug'))
              ->help('Leave empty to generate automatically from the name.')
              ->rules('nullable|max:255');
 
-        $form->text('logo', __('Logo Path or URL'))
-             ->help('Enter the storage path or external URL for the partner logo.')
-             ->rules('nullable|max:255');
+        // 👇 Real uploader
+        $form->image('logo', __('Logo'))
+             ->uniqueName()
+             ->move('partners')
+             ->help('PNG or JPG, transparent background recommended. Max 2 MB.')
+             ->rules('nullable|image|max:2048');
 
         $form->url('website_url', __('Website URL'))
              ->rules('nullable|url|max:255');

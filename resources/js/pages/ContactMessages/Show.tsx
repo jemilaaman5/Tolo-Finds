@@ -2,8 +2,8 @@ import AppLayout from '@/layouts/app-layout';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Head, Link, router } from '@inertiajs/react';
-import { ArrowLeft, Mail, Phone, Building2, Calendar, Reply, Trash2 } from 'lucide-react';
-import { FormEventHandler, useState } from 'react';
+import { ArrowLeft, Mail, Phone, Building2, Calendar, Send, AlertTriangle } from 'lucide-react';
+import { FormEventHandler, useEffect, useRef, useState } from 'react';
 import Swal from 'sweetalert2';
 
 interface AdminMessage {
@@ -14,104 +14,90 @@ interface AdminMessage {
     company: string | null;
     subject: string | null;
     message: string;
-    status: 'new' | 'read' | 'replied' | 'archived' | 'spam';
+    status: 'new' | 'read' | 'replied' | 'closed' | 'spam';
     is_read: boolean;
-    priority: 'low' | 'normal' | 'high' | 'urgent';
-    notes: string | null;
-    assigned_to: number | null;
-    assigned_user: { id: number; name: string } | null;
     replied_at: string | null;
     created_at: string;
 }
 
 interface Props {
     message: AdminMessage;
-    users: { id: number; name: string }[];
 }
 
 const textareaClass =
-    'flex min-h-[100px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50';
+    'flex min-h-[120px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50';
 
-export default function ContactMessageShow({ message, users }: Props) {
+export default function ContactMessageShow({ message }: Props) {
     const [status, setStatus] = useState(message.status);
-    const [priority, setPriority] = useState(message.priority);
-    const [assignedTo, setAssignedTo] = useState<number | ''>(
-        message.assigned_to ?? '',
-    );
-    const [notes, setNotes] = useState(message.notes ?? '');
-    const [processing, setProcessing] = useState(false);
 
-    const save: FormEventHandler = (e) => {
+    const [replySubject, setReplySubject] = useState(`Re: ${message.subject ?? 'Your inquiry'}`);
+    const [replyBody, setReplyBody] = useState('');
+    const [sendingReply, setSendingReply] = useState(false);
+    const replyRef = useRef<HTMLTextAreaElement>(null);
+
+    // Auto-focus reply box if ?reply=1
+    useEffect(() => {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('reply') === '1') {
+            replyRef.current?.focus();
+            replyRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+    }, []);
+
+    const sendReply: FormEventHandler = (e) => {
         e.preventDefault();
-        setProcessing(true);
+        if (!replyBody.trim()) return;
 
-        router.put(
-            `/contact-messages/${message.id}`,
-            {
-                status,
-                priority,
-                assigned_to: assignedTo === '' ? null : assignedTo,
-                notes,
-            },
+        setSendingReply(true);
+        router.post(
+            `/contact-messages/${message.id}/reply`,
+            { subject: replySubject, body: replyBody },
             {
                 preserveScroll: true,
-                onSuccess: () =>
+                onSuccess: () => {
+                    setReplyBody('');
+                    setStatus('replied'); // 👈 auto status change
                     Swal.fire({
                         icon: 'success',
-                        title: 'Saved',
-                        text: 'Message updated successfully.',
+                        title: 'Reply Sent',
+                        text: 'Your email has been sent successfully.',
                         confirmButtonColor: '#16a34a',
-                        timer: 1800,
+                        timer: 2000,
                         timerProgressBar: true,
-                    }),
+                    });
+                },
                 onError: () =>
                     Swal.fire({
                         icon: 'error',
                         title: 'Error',
-                        text: 'Could not save the message.',
+                        text: 'Failed to send the email.',
                     }),
-                onFinish: () => setProcessing(false),
+                onFinish: () => setSendingReply(false),
             },
         );
     };
 
-    const markReplied = () => {
-        router.post(
-            `/contact-messages/${message.id}/mark-replied`,
-            {},
-            {
-                preserveScroll: true,
-                onSuccess: () => setStatus('replied'),
-            },
-        );
-    };
-
-    const destroy = async () => {
+    const markSpam = async () => {
         const result = await Swal.fire({
-            title: 'Delete this message?',
-            text: 'This cannot be undone.',
+            title: 'Mark as spam?',
+            text: 'This message will be marked as spam.',
             icon: 'warning',
             showCancelButton: true,
-            confirmButtonText: 'Yes, delete it',
-            confirmButtonColor: '#dc2626',
+            confirmButtonText: 'Yes, mark as spam',
+            confirmButtonColor: '#ea580c',
             reverseButtons: true,
         });
         if (!result.isConfirmed) return;
 
-        router.delete(`/contact-messages/${message.id}`, {
-            onSuccess: () =>
-                Swal.fire({
-                    icon: 'success',
-                    title: 'Deleted',
-                    timer: 1500,
-                    showConfirmButton: false,
-                }),
-        });
+        router.post(
+            `/contact-messages/${message.id}/mark-spam`,
+            {},
+            {
+                preserveScroll: true,
+                onSuccess: () => setStatus('spam'), // 👈 auto status change
+            },
+        );
     };
-
-    const mailtoLink = `mailto:${message.email}?subject=${encodeURIComponent(
-        'Re: ' + (message.subject ?? 'Your inquiry'),
-    )}`;
 
     return (
         <AppLayout
@@ -132,31 +118,15 @@ export default function ContactMessageShow({ message, users }: Props) {
                             </Button>
                         </Link>
                         <div>
-                            <h1 className="text-2xl font-semibold">
-                                {message.subject || '(no subject)'}
-                            </h1>
+                            <h1 className="text-2xl font-semibold">{message.subject || '(no subject)'}</h1>
                             <p className="text-sm text-muted-foreground">
                                 From {message.name} • {formatDate(message.created_at)}
                             </p>
                         </div>
                     </div>
 
-                    <div className="flex gap-2">
-                        <a href={mailtoLink}>
-                            <Button variant="outline">
-                                <Reply className="mr-2 h-4 w-4" />
-                                Reply by email
-                            </Button>
-                        </a>
-                        <Button
-                            variant="ghost"
-                            className="text-red-500 hover:text-red-700"
-                            onClick={destroy}
-                        >
-                            <Trash2 className="mr-2 h-4 w-4" />
-                            Delete
-                        </Button>
-                    </div>
+                    {/* Current Status Badge */}
+                    <StatusBadge status={status} />
                 </div>
 
                 <div className="grid gap-6 md:grid-cols-3">
@@ -186,9 +156,7 @@ export default function ContactMessageShow({ message, users }: Props) {
                                 </span>
                             </div>
 
-                            <div className="whitespace-pre-wrap text-sm leading-relaxed">
-                                {message.message}
-                            </div>
+                            <div className="whitespace-pre-wrap text-sm leading-relaxed">{message.message}</div>
                         </div>
 
                         {message.replied_at && (
@@ -196,94 +164,65 @@ export default function ContactMessageShow({ message, users }: Props) {
                                 ✓ Replied on {formatDate(message.replied_at)}
                             </div>
                         )}
-
-                        {/* Notes */}
-                        <div className="rounded-lg border p-6">
-                            <Label htmlFor="notes">Internal notes</Label>
-                            <textarea
-                                id="notes"
-                                value={notes}
-                                onChange={(e) => setNotes(e.target.value)}
-                                placeholder="Notes visible only to your team…"
-                                className={`mt-2 ${textareaClass}`}
-                            />
-                        </div>
                     </div>
 
                     {/* Sidebar */}
                     <div className="space-y-4">
-                        <form
-                            onSubmit={save}
-                            className="space-y-4 rounded-lg border p-6"
-                        >
+                        {/* Reply Form */}
+                        <form onSubmit={sendReply} className="space-y-4 rounded-lg border p-6">
+                            <h3 className="font-semibold">Reply via Email</h3>
+
                             <div>
-                                <Label htmlFor="status">Status</Label>
-                                <select
-                                    id="status"
-                                    value={status}
-                                    onChange={(e) => setStatus(e.target.value as any)}
+                                <Label htmlFor="reply-subject">Subject</Label>
+                                <input
+                                    id="reply-subject"
+                                    type="text"
+                                    value={replySubject}
+                                    onChange={(e) => setReplySubject(e.target.value)}
                                     className="mt-1 w-full rounded-md border bg-background px-3 py-2 text-sm"
-                                >
-                                    <option value="new">New</option>
-                                    <option value="read">Read</option>
-                                    <option value="replied">Replied</option>
-                                    <option value="archived">Archived</option>
-                                    <option value="spam">Spam</option>
-                                </select>
+                                />
                             </div>
 
                             <div>
-                                <Label htmlFor="priority">Priority</Label>
-                                <select
-                                    id="priority"
-                                    value={priority}
-                                    onChange={(e) => setPriority(e.target.value as any)}
-                                    className="mt-1 w-full rounded-md border bg-background px-3 py-2 text-sm"
-                                >
-                                    <option value="low">Low</option>
-                                    <option value="normal">Normal</option>
-                                    <option value="high">High</option>
-                                    <option value="urgent">Urgent</option>
-                                </select>
+                                <Label htmlFor="reply-body">Message</Label>
+                                <textarea
+                                    id="reply-body"
+                                    ref={replyRef}
+                                    value={replyBody}
+                                    onChange={(e) => setReplyBody(e.target.value)}
+                                    placeholder="Type your reply here…"
+                                    className={`mt-1 ${textareaClass}`}
+                                    required
+                                />
                             </div>
 
-                            <div>
-                                <Label htmlFor="assigned_to">Assigned to</Label>
-                                <select
-                                    id="assigned_to"
-                                    value={assignedTo}
-                                    onChange={(e) =>
-                                        setAssignedTo(
-                                            e.target.value ? Number(e.target.value) : '',
-                                        )
-                                    }
-                                    className="mt-1 w-full rounded-md border bg-background px-3 py-2 text-sm"
-                                >
-                                    <option value="">— Unassigned —</option>
-                                    {users.map((u) => (
-                                        <option key={u.id} value={u.id}>
-                                            {u.name}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
-
-                            <Button type="submit" disabled={processing} className="w-full">
-                                {processing ? 'Saving…' : 'Save changes'}
+                            <Button type="submit" disabled={sendingReply || !replyBody.trim()} className="w-full">
+                                {sendingReply ? (
+                                    'Sending…'
+                                ) : (
+                                    <>
+                                        <Send className="mr-2 h-4 w-4" />
+                                        Send Reply
+                                    </>
+                                )}
                             </Button>
+                        </form>
 
-                            {status !== 'replied' && (
+                        {/* Spam Action */}
+                        {status !== 'spam' && (
+                            <div className="rounded-lg border p-6">
+                                <h3 className="font-semibold mb-3">Actions</h3>
                                 <Button
                                     type="button"
                                     variant="outline"
-                                    className="w-full"
-                                    onClick={markReplied}
+                                    className="w-full text-orange-600 hover:text-orange-700"
+                                    onClick={markSpam}
                                 >
-                                    <Reply className="mr-2 h-4 w-4" />
-                                    Mark as replied
+                                    <AlertTriangle className="mr-2 h-4 w-4" />
+                                    Mark as Spam
                                 </Button>
-                            )}
-                        </form>
+                            </div>
+                        )}
                     </div>
                 </div>
             </div>
@@ -300,4 +239,23 @@ function formatDate(iso: string) {
         hour: '2-digit',
         minute: '2-digit',
     });
+}
+
+function StatusBadge({ status }: { status: 'new' | 'read' | 'replied' | 'closed' | 'spam' }) {
+    const map: Record<string, string> = {
+        new: 'bg-blue-100 text-blue-800',
+        read: 'bg-gray-100 text-gray-700',
+        replied: 'bg-green-100 text-green-800',
+        closed: 'bg-yellow-100 text-yellow-800',
+        spam: 'bg-red-100 text-red-800',
+    };
+    return (
+        <span
+            className={`inline-block rounded-full px-3 py-1 text-xs font-medium uppercase tracking-wide ${
+                map[status] ?? 'bg-muted'
+            }`}
+        >
+            {status}
+        </span>
+    );
 }

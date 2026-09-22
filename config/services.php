@@ -35,18 +35,32 @@ return [
         ],
     ],
 
-    // ▼ Google OAuth — must be at the TOP LEVEL of this array
+    /*
+    |--------------------------------------------------------------------------
+    | Google OAuth (Laravel Socialite)
+    |--------------------------------------------------------------------------
+    */
+
     'google' => [
         'client_id'     => env('GOOGLE_CLIENT_ID'),
         'client_secret' => env('GOOGLE_CLIENT_SECRET'),
         'redirect'      => env('GOOGLE_REDIRECT_URI'),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Google reCAPTCHA v2 (Checkbox)
+    |--------------------------------------------------------------------------
+    |
+    | We use reCAPTCHA v2 — the "I'm not a robot" checkbox. There is no score
+    | to analyze; verification simply checks Google's `success` flag.
+    |
+    */
+
     'recaptcha' => [
-    'site_key'   => env('RECAPTCHA_SITE_KEY'),
-    'secret_key' => env('RECAPTCHA_SECRET_KEY'),
-    'enabled'    => env('RECAPTCHA_ENABLED', true),
-    'min_score'  => 0.5,   // 0.0 (bot) → 1.0 (human)
-],
+        'enabled'    => env('RECAPTCHA_ENABLED', true),
+        'site_key'   => env('RECAPTCHA_SITE_KEY'),
+        'secret_key' => env('RECAPTCHA_SECRET_KEY'),
+    ],
 
 ];

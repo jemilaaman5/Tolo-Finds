@@ -21,8 +21,7 @@ use App\Http\Controllers\ClientOnboardingController;
 use App\Http\Controllers\ProviderManagementController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\ContactMessageController;
-
-
+use App\Http\Controllers\ContactController;
 
 /* ─────────────────────────────────────────────
  |  Public routes
@@ -42,11 +41,28 @@ Route::get('/', function () {
         ->get()
         ->map(fn ($b) => $b->toFrontendArray());
 
+    // 👇 Advertisement for the homepage top placement
+    $topAd = \App\Models\Advertisement::query()
+        ->active()
+        ->forPlacement('home_top')
+        ->forAudience('all')
+        ->ordered()
+        ->first();
+
+    if ($topAd) {
+        $topAd->recordImpression();
+    }
+
     return Inertia::render('welcome', [
         'partners'    => $partners,
         'latestBlogs' => $latestBlogs,
+        'topAd'       => $topAd?->toFrontendArray(),
     ]);
 })->name('home');
+
+/* ─── Public ad click-through ─── */
+Route::get('/ad/{advertisement}/click', [AdvertisementController::class, 'click'])
+    ->name('advertisement.click');
 
 /* ─── Onboarding ─── */
 Route::middleware('auth')->group(function () {
@@ -99,11 +115,24 @@ Route::get('/blog', function (Request $request) {
             'count' => $c->blogs()->published()->count(),
         ]);
 
+    // 👇 Ad for the blog index top
+    $topAd = \App\Models\Advertisement::query()
+        ->active()
+        ->forPlacement('blog_top')
+        ->forAudience('all')
+        ->ordered()
+        ->first();
+
+    if ($topAd) {
+        $topAd->recordImpression();
+    }
+
     return Inertia::render('blog/index', [
         'blogs'          => $blogs,
         'categories'     => $categories,
         'activeCategory' => $categorySlug,
         'search'         => $search,
+        'topAd'          => $topAd?->toFrontendArray(),
     ]);
 })->name('blog.index');
 
@@ -173,7 +202,29 @@ Route::middleware('auth:sanctum')->group(function () {
 });
 
 /* ─── Services (public) ─── */
-Route::get('/services', fn () => Inertia::render('services/index'))->name('services.index');
+Route::get('/services', function () {
+    $categories = ServiceCategory::query()
+        ->active()
+        ->ordered()
+        ->get()
+        ->map(fn ($c) => $c->toFrontendArray());
+
+    $topAd = \App\Models\Advertisement::query()
+        ->active()
+        ->forPlacement('services_top')
+        ->forAudience('all')
+        ->ordered()
+        ->first();
+
+    if ($topAd) {
+        $topAd->recordImpression();
+    }
+
+    return Inertia::render('services/index', [
+        'categories' => $categories,
+        'topAd'      => $topAd?->toFrontendArray(),
+    ]);
+})->name('services.index');
 
 Route::get('/services/{category:slug}/{service:slug}', function (ServiceCategory $category, Service $service) {
     abort_if($service->service_category_id !== $category->id, 404);
@@ -204,41 +255,10 @@ Route::get('/guides/safety', fn () => Inertia::render('guides/safety'))->name('g
 Route::get('/about', fn () => Inertia::render('about'))->name('about');
 
 /* ─── Contact (public) ─── */
-Route::get('/contact', fn () => Inertia::render('contact'))->name('contact');
-
-Route::post('/contact', function (Request $request) {
-    $data = $request->validate([
-        'name'    => ['required', 'string', 'max:255'],
-        'email'   => ['required', 'email', 'max:255'],
-        'phone'   => ['nullable', 'string', 'max:50'],
-        'company' => ['nullable', 'string', 'max:255'],
-        'subject' => ['required', 'string', 'max:255'],
-        'message' => ['required', 'string', 'min:10', 'max:5000'],
-        'agree'   => ['accepted'],
-    ], [
-        'name.required'    => 'Please enter your name.',
-        'email.required'   => 'Please enter your email address.',
-        'email.email'      => 'Please enter a valid email address.',
-        'subject.required' => 'Please enter a subject.',
-        'message.required' => 'Please write your message.',
-        'message.min'      => 'Your message is too short.',
-        'agree.accepted'   => 'You must agree to the Terms of Service and Privacy Policy.',
-    ]);
-
-    \App\Models\ContactSubmission::create([
-        'name'       => $data['name'],
-        'email'      => $data['email'],
-        'phone'      => $data['phone'] ?? null,
-        'company'    => $data['company'] ?? null,
-        'subject'    => $data['subject'],
-        'message'    => $data['message'],
-        'status'     => 'new',
-        'is_read'    => false,
-        'replied_at' => null,
-    ]);
-
-    return back()->with('success', 'Thank you! Your message has been sent. We\'ll be in touch soon.');
-})->middleware('throttle:5,1')->name('contact.submit');
+Route::get('/contact', [ContactController::class, 'show'])->name('contact');
+Route::post('/contact', [ContactController::class, 'store'])
+    ->middleware('throttle:5,1')
+    ->name('contact.submit');
 
 /* ══════════════════════════════════════════════════════════════════
    AUTHENTICATED AREA — everything below requires auth + verified
@@ -247,19 +267,35 @@ Route::post('/contact', function (Request $request) {
 Route::middleware(['auth', 'verified'])->group(function () {
 
     /* Notifications */
-    Route::get   ('/notifications',                       [NotificationController::class, 'index'])->name('notifications.index');
-    Route::get   ('/notifications/latest',                [NotificationController::class, 'latest'])->name('notifications.latest');
-    Route::post  ('/notifications/read-all',              [NotificationController::class, 'markAllRead'])->name('notifications.readAll');
-    Route::post  ('/notifications/{notification}/read',   [NotificationController::class, 'markRead'])->name('notifications.read');
-    Route::delete('/notifications/{notification}',        [NotificationController::class, 'destroy'])->name('notifications.destroy');
+    Route::get   ('/notifications',                     [NotificationController::class, 'index'])->name('notifications.index');
+    Route::get   ('/notifications/latest',              [NotificationController::class, 'latest'])->name('notifications.latest');
+    Route::post  ('/notifications/read-all',            [NotificationController::class, 'markAllRead'])->name('notifications.readAll');
+    Route::post  ('/notifications/{notification}/read', [NotificationController::class, 'markRead'])->name('notifications.read');
+    Route::delete('/notifications/{notification}',      [NotificationController::class, 'destroy'])->name('notifications.destroy');
 
-    /* Provider onboarding wizard */
+    /* New Applications (provider wizard) */
     Route::prefix('new-applications')->name('new-applications.')->group(function () {
-        Route::get('/',                          [NewApplicationController::class, 'index'])->name('index');
-        Route::post('/step',                     [NewApplicationController::class, 'saveStep'])->name('save-step');
-        Route::post('/documents',                [NewApplicationController::class, 'uploadDocument'])->name('upload-document');
-        Route::delete('/documents/{document}',   [NewApplicationController::class, 'deleteDocument'])->name('delete-document');
-        Route::post('/submit',                   [NewApplicationController::class, 'submit'])->name('submit');
+        Route::get('/',                        [NewApplicationController::class, 'index'])->name('index');
+        Route::get('/status',                  [NewApplicationController::class, 'status'])->name('status');
+        Route::post('/step',                   [NewApplicationController::class, 'saveStep'])->name('save-step');
+        Route::post('/documents',              [NewApplicationController::class, 'uploadDocument'])->name('upload-document');
+        Route::delete('/documents/{document}', [NewApplicationController::class, 'deleteDocument'])->name('delete-document');
+        Route::post('/submit',                 [NewApplicationController::class, 'submit'])->name('submit');
+    });
+
+    /* Provider Management (HR) */
+    Route::prefix('provider-management')->name('provider-management.')->group(function () {
+        Route::get('/', [ProviderManagementController::class, 'index'])->name('index');
+
+        Route::get('/documents/{document}/preview', [ProviderManagementController::class, 'previewDocument'])
+            ->name('documents.preview');
+
+        Route::get('/{provider}',    [ProviderManagementController::class, 'show'])->name('show');
+        Route::put('/{provider}',    [ProviderManagementController::class, 'update'])->name('update');
+        Route::delete('/{provider}', [ProviderManagementController::class, 'destroy'])->name('destroy');
+
+        Route::post('/{provider}/approve', [ProviderManagementController::class, 'approve'])->name('approve');
+        Route::post('/{provider}/reject',  [ProviderManagementController::class, 'reject'])->name('reject');
     });
 
     /* Application History */
@@ -271,7 +307,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('/create',      [BlogManagementController::class, 'create'])->name('create');
         Route::post('/',           [BlogManagementController::class, 'store'])->name('store');
         Route::get('/{blog}/edit', [BlogManagementController::class, 'edit'])->name('edit');
-        Route::match(['put', 'post'], '/{blog}', [BlogManagementController::class, 'update'])->name('update');
+        Route::match(['post', 'put'], '/{blog}', [BlogManagementController::class, 'update'])->name('update');
         Route::delete('/{blog}',   [BlogManagementController::class, 'destroy'])->name('destroy');
     });
 
@@ -281,7 +317,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('/create',         [ServiceManagementController::class, 'create'])->name('create');
         Route::post('/',              [ServiceManagementController::class, 'store'])->name('store');
         Route::get('/{service}/edit', [ServiceManagementController::class, 'edit'])->name('edit');
-        Route::match(['put', 'post'], '/{service}', [ServiceManagementController::class, 'update'])->name('update');
+        Route::match(['post', 'put'], '/{service}', [ServiceManagementController::class, 'update'])->name('update');
         Route::delete('/{service}',   [ServiceManagementController::class, 'destroy'])->name('destroy');
     });
 
@@ -297,137 +333,75 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::delete('/{message}', [ContactMessageController::class, 'destroy'])->name('destroy');
     });
 
+    Route::post('/contact-messages/{message}/reply', [ContactMessageController::class, 'reply'])
+        ->name('contact-messages.reply');
 
-Route::middleware(['auth', 'verified'])
-    ->prefix('client-onboarding')
-    ->name('client-onboarding.')
-    ->group(function () {
+    Route::post('/contact-messages/{message}/mark-spam', [ContactMessageController::class, 'markSpam'])
+        ->name('contact-messages.mark-spam');
 
-    // Show the onboarding form (or redirect if already applied)
-    Route::get('/', [ClientOnboardingController::class, 'index'])
-        ->name('index');
+    /* Client Onboarding */
+    Route::prefix('client-onboarding')->name('client-onboarding.')->group(function () {
+        Route::get('/',           [ClientOnboardingController::class, 'index'])->name('index');
+        Route::post('/save-step', [ClientOnboardingController::class, 'saveStep'])->name('save-step');
+        Route::post('/',          [ClientOnboardingController::class, 'store'])->name('store');
+    });
 
-    // Submit the form
-    Route::post('/', [ClientOnboardingController::class, 'store'])
-        ->name('store');
-});
+    /* Service Request */
+    Route::prefix('service-request')->name('service-request.')->group(function () {
+        Route::get('/',             [ServiceRequestController::class, 'index'])->name('index');
+        Route::get('/create',       [ServiceRequestController::class, 'create'])->name('create');
+        Route::post('/',            [ServiceRequestController::class, 'store'])->name('store');
+        Route::get('/{id}/edit',    [ServiceRequestController::class, 'edit'])->name('edit');
+        Route::put('/{id}',         [ServiceRequestController::class, 'update'])->name('update');
+        Route::post('/{id}/submit', [ServiceRequestController::class, 'submit'])->name('submit');
+        Route::post('/{id}/cancel', [ServiceRequestController::class, 'cancel'])->name('cancel');
+        Route::get('/{id}',         [ServiceRequestController::class, 'show'])->name('show');
+    });
 
-
-Route::middleware(['auth', 'verified'])
-    ->prefix('service-request')
-    ->name('service-request.')
-    ->group(function () {
-
-    Route::get('/', [ServiceRequestController::class, 'index'])
-        ->name('index');
-
-    Route::get('/create', [ServiceRequestController::class, 'create'])
-        ->name('create');
-
-    Route::post('/', [ServiceRequestController::class, 'store'])
-        ->name('store');
-
-    // Static-action routes must come BEFORE the /{id} catch-all
-    Route::get('/{id}/edit', [ServiceRequestController::class, 'edit'])
-        ->name('edit');
-    Route::put('/{id}', [ServiceRequestController::class, 'update'])
-        ->name('update');
-    Route::post('/{id}/submit', [ServiceRequestController::class, 'submit'])
-        ->name('submit');
-    Route::post('/{id}/cancel', [ServiceRequestController::class, 'cancel'])
-        ->name('cancel');
-
-    Route::get('/{id}', [ServiceRequestController::class, 'show'])
-        ->name('show');
-});
-
-
-
-
-
-Route::middleware(['auth', 'verified'])
-    ->prefix('new-request')
-    ->name('new-request.')
-    ->group(function () {
-
-    Route::get('/', [NewRequestController::class, 'index'])
-        ->name('index');
-
-    Route::get('/{id}', [NewRequestController::class, 'show'])
-        ->name('show');
-
-    Route::post('/{id}/start-review', [NewRequestController::class, 'startReview'])
-        ->name('start-review');
-
-    Route::post('/{id}/approve', [NewRequestController::class, 'approve'])
-        ->name('approve');
-
-    Route::post('/{id}/reject', [NewRequestController::class, 'reject'])
-        ->name('reject');
-
-    Route::post('/{id}/complete', [NewRequestController::class, 'complete'])
-        ->name('complete');
-
-    Route::post('/{id}/assign', [NewRequestController::class, 'assign'])
-        ->name('assign');
-
-    Route::post('/{id}/notes', [NewRequestController::class, 'updateNotes'])
-        ->name('notes');
-});
-
-
+    /* New Request */
+    Route::prefix('new-request')->name('new-request.')->group(function () {
+        Route::get('/',                   [NewRequestController::class, 'index'])->name('index');
+        Route::get('/{id}',               [NewRequestController::class, 'show'])->name('show');
+        Route::post('/{id}/start-review', [NewRequestController::class, 'startReview'])->name('start-review');
+        Route::post('/{id}/approve',      [NewRequestController::class, 'approve'])->name('approve');
+        Route::post('/{id}/reject',       [NewRequestController::class, 'reject'])->name('reject');
+        Route::post('/{id}/complete',     [NewRequestController::class, 'complete'])->name('complete');
+        Route::post('/{id}/assign',       [NewRequestController::class, 'assign'])->name('assign');
+        Route::post('/{id}/notes',        [NewRequestController::class, 'updateNotes'])->name('notes');
+    });
 
     /* Service Request History */
     Route::get('/service-request-history', [ServiceRequestHistoryController::class, 'index'])->name('service-request-history.index');
 
-    /* Advertisement */
-    Route::get('/advertisement', [AdvertisementController::class, 'index'])->name('advertisement.index');
-
     /* Reports */
     Route::get('/reports', [ReportsController::class, 'index'])->name('reports.index');
 
-
-
-Route::middleware(['auth', 'verified'])
-    ->prefix('client-management')
-    ->name('client-management.')
-    ->group(function () {
-
-    Route::get('/', [ClientManagementController::class, 'index'])
-        ->name('index');
-        // ->middleware('permission:client management');    // uncomment later
-
-    Route::get('/{id}', [ClientManagementController::class, 'show'])
-        ->name('show');
-
-    Route::post('/{id}/approve', [ClientManagementController::class, 'approve'])
-        ->name('approve');
-
-    Route::post('/{id}/reject', [ClientManagementController::class, 'reject'])
-        ->name('reject');
-
-    Route::post('/{id}/notes', [ClientManagementController::class, 'updateNotes'])
-        ->name('notes');
-});
-
-    /* ─── Provider Management (TOLO admin) ─── */
-    Route::prefix('provider-management')->name('provider-management.')->group(function () {
-        Route::get('/',                    [ProviderManagementController::class, 'index'])->name('index');
-        Route::get('/{provider}',          [ProviderManagementController::class, 'show'])->name('show');
-        Route::post('/{provider}/approve', [ProviderManagementController::class, 'approve'])->name('approve');
-        Route::post('/{provider}/reject',  [ProviderManagementController::class, 'reject'])->name('reject');
-        Route::match(['put', 'post'], '/{provider}', [ProviderManagementController::class, 'update'])->name('update');
-        Route::delete('/{provider}',       [ProviderManagementController::class, 'destroy'])->name('destroy');
-
-        Route::get('/documents/{document}/preview', function (\App\Models\ProviderDocument $document) {
-            abort_unless(
-                $document->provider?->user_id === auth()->id() || auth()->user()->can('manage providers'),
-                403
-            );
-            abort_unless(file_exists(storage_path('app/' . $document->file_path)), 404);
-            return response()->file(storage_path('app/' . $document->file_path));
-        })->name('documents.preview');
+    /* Advertisement (admin) */
+    Route::prefix('advertisement')->name('advertisement.')->group(function () {
+        Route::get('/',               [AdvertisementController::class, 'index'])->name('index');
+        Route::get('/create',         [AdvertisementController::class, 'create'])->name('create');
+        Route::post('/',              [AdvertisementController::class, 'store'])->name('store');
+        Route::get('/{advertisement}/edit',  [AdvertisementController::class, 'edit'])->name('edit');
+        Route::match(['put', 'post'], '/{advertisement}', [AdvertisementController::class, 'update'])->name('update');
+        Route::delete('/{advertisement}',    [AdvertisementController::class, 'destroy'])->name('destroy');
     });
+
+
+
+}); // 👈 closes the auth+verified group
+
+Route::get('/ad/{advertisement}/click', [AdvertisementController::class, 'click'])
+    ->name('advertisement.click');
+
+
+    /* Client Management */
+Route::prefix('client-management')->name('client-management.')->group(function () {
+    Route::get('/',                    [ClientManagementController::class, 'index'])->name('index');
+    Route::get('/{id}',                [ClientManagementController::class, 'show'])->name('show');
+    Route::post('/{id}/approve',       [ClientManagementController::class, 'approve'])->name('approve');
+    Route::post('/{id}/reject',        [ClientManagementController::class, 'reject'])->name('reject');
+    Route::post('/{id}/notes',         [ClientManagementController::class, 'updateNotes'])->name('notes');
+    Route::get('/{id}/documents/{type}', [ClientManagementController::class, 'previewDocument'])->name('documents.preview');
 });
 
 /* ─── Legal ─── */

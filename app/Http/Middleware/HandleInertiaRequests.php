@@ -31,34 +31,23 @@ class HandleInertiaRequests extends Middleware
                 ] : null,
             ],
 
+            'serviceCategories' => fn () => cache()->remember(
+                'service_categories.shared',
+                now()->addHours(6),
+                fn () => ServiceCategory::query()
+                    ->active()
+                    ->ordered()
+                    ->get()
+                    ->map(fn ($c) => $c->toFrontendArray())
+                    ->values()
+                    ->all()
+            ),
+
             'recaptcha' => [
                 'enabled'  => (bool) config('services.recaptcha.enabled'),
                 'site_key' => config('services.recaptcha.site_key'),
             ],
 
-            'serviceCategories' => fn () => cache()->remember(
-                'service_categories.shared',
-                now()->addHours(6),
-                fn () => ServiceCategory::query()
-                    ->where('status', true)
-                    ->orderBy('sort_order')
-                    ->orderBy('name')
-                    ->get(['id', 'slug', 'name', 'description', 'image'])
-                    ->map(fn ($c) => [
-                        'id'          => $c->id,
-                        'slug'        => $c->slug,
-                        'name'        => $c->name,
-                        'description' => $c->description ?? '',
-                        'image_url'   => $c->image
-                            ? (str_starts_with($c->image, 'http')
-                                ? $c->image
-                                : asset('storage/' . $c->image))
-                            : null,
-                    ])
-                    ->toArray()
-            ),
-
-            // 🔔 Notifications — latest 10 + unread count
             'notifications' => fn () => $user
                 ? Notification::visibleTo($user)
                     ->latest()
@@ -75,7 +64,7 @@ class HandleInertiaRequests extends Middleware
                             : null,
                         'read'       => $n->isReadBy($user),
                     ])
-                    ->values()   // ✅ reindex so JSON is a proper array, not an object
+                    ->values()
                     ->all()
                 : [],
 

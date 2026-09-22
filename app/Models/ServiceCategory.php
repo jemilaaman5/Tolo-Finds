@@ -40,7 +40,6 @@ class ServiceCategory extends Model
             }
         });
 
-        // Cascade soft-delete to services
         static::deleting(function (self $model) {
             if ($model->isForceDeleting()) {
                 $model->services()->forceDelete();
@@ -73,11 +72,29 @@ class ServiceCategory extends Model
         return $query->orderBy('sort_order')->orderBy('name');
     }
 
-    /* ---------------- Frontend Shape ---------------- */
+    /* ---------------- Helpers ---------------- */
 
     /**
-     * Shape this category for the frontend (Inertia props).
+     * Full public URL for the category image.
+     *
+     * DB stores:  service-categories/xxx.jpg
+     * Disk:       storage/app/public/admin/service-categories/xxx.jpg
+     * Public URL: /storage/admin/service-categories/xxx.jpg
      */
+public function imageUrl(): ?string
+{
+    if (! $this->image) {
+        return null;
+    }
+
+    if (str_starts_with($this->image, 'http')) {
+        return $this->image;
+    }
+
+    return asset('storage/admin/' . $this->image);
+}
+    /* ---------------- Frontend Shape ---------------- */
+
     public function toFrontendArray(): array
     {
         return [
@@ -85,11 +102,24 @@ class ServiceCategory extends Model
             'slug'        => $this->slug,
             'name'        => $this->name,
             'description' => $this->description ?? '',
-            'image_url'   => $this->image
-                ? (str_starts_with($this->image, 'http')
-                    ? $this->image
-                    : asset('storage/' . $this->image))
-                : null,
+            'image'       => $this->imageUrl(),
+            'sort_order'  => (int) $this->sort_order,
+            'status'      => (bool) $this->status,
+        ];
+    }
+
+    public function toAdminArray(): array
+    {
+        return [
+            'id'          => $this->id,
+            'name'        => $this->name,
+            'slug'        => $this->slug,
+            'description' => $this->description ?? '',
+            'image'       => $this->image,
+            'image_url'   => $this->imageUrl(),
+            'sort_order'  => (int) $this->sort_order,
+            'status'      => (bool) $this->status,
+            'created_at'  => $this->created_at?->toIso8601String(),
         ];
     }
 }

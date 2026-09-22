@@ -5,7 +5,7 @@ import Swal from 'sweetalert2';
 import {
     Users, Search, Eye, ArrowLeft, Building2, Mail, Phone, MapPin,
     CheckCircle2, XCircle, Clock, ThumbsUp, ThumbsDown, User as UserIcon,
-    CreditCard, FileText, AlertCircle, Save,
+    CreditCard, FileText, AlertCircle, Save, ExternalLink,
 } from 'lucide-react';
 
 // ---------- Types ----------
@@ -107,12 +107,12 @@ const csrfToken = () =>
     (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '';
 
 const statusStyles: Record<Status, string> = {
-    pending: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-200',
+    pending:  'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-200',
     approved: 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-200',
     rejected: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200',
 };
 const statusIcon: Record<Status, React.ReactNode> = {
-    pending: <Clock size={12} />,
+    pending:  <Clock size={12} />,
     approved: <CheckCircle2 size={12} />,
     rejected: <XCircle size={12} />,
 };
@@ -151,6 +151,7 @@ export default function ClientManagementIndex({
             html: `<div style="text-align:left">
                 <div><strong>${c.company_name}</strong></div>
                 <div style="color:#6b7280;font-size:13px;margin-top:4px">${c.contact_name ?? ''} — ${c.contact_email ?? ''}</div>
+                <div style="color:#6b7280;font-size:12px;margin-top:8px">The client will receive an email and an in-app notification.</div>
             </div>`,
             showCancelButton: true,
             confirmButtonText: 'Approve',
@@ -184,7 +185,8 @@ export default function ClientManagementIndex({
         const { value: reason, isConfirmed } = await Swal.fire({
             icon: 'warning',
             title: 'Reject Corporate Client',
-            html: `<div style="text-align:left;font-size:14px;margin-bottom:8px"><strong>${c.company_name}</strong></div>`,
+            html: `<div style="text-align:left;font-size:14px;margin-bottom:8px"><strong>${c.company_name}</strong></div>
+                   <div style="text-align:left;font-size:12px;color:#6b7280">The client will receive an email with this reason.</div>`,
             input: 'textarea',
             inputPlaceholder: 'Reason for rejection (required, min 5 chars)',
             inputAttributes: { 'aria-label': 'Rejection reason' },
@@ -244,10 +246,10 @@ export default function ClientManagementIndex({
         icon, label, value, color = 'blue',
     }: { icon: React.ReactNode; label: string; value: number; color?: string }) => {
         const map: Record<string, string> = {
-            blue: 'bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-300',
-            green: 'bg-green-100 dark:bg-green-900/40 text-green-600 dark:text-green-300',
+            blue:   'bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-300',
+            green:  'bg-green-100 dark:bg-green-900/40 text-green-600 dark:text-green-300',
             yellow: 'bg-yellow-100 dark:bg-yellow-900/40 text-yellow-600 dark:text-yellow-300',
-            red: 'bg-red-100 dark:bg-red-900/40 text-red-600 dark:text-red-300',
+            red:    'bg-red-100 dark:bg-red-900/40 text-red-600 dark:text-red-300',
         };
         return (
             <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-3 flex items-start gap-3">
@@ -574,17 +576,52 @@ export default function ClientManagementIndex({
                         </Section>
                     </div>
 
-                    {/* Documents */}
+                    {/* Documents — clickable */}
                     <Section title="Documents" icon={<FileText size={16} />} className="mt-6">
                         <div className="flex flex-wrap gap-3">
-                            <span className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs ${client.has_license_doc ? 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-200' : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300'}`}>
+                            <a
+                                href={client.has_license_doc ? `/client-management/${client.id}/documents/license_document` : '#'}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => !client.has_license_doc && e.preventDefault()}
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium transition ${
+                                    client.has_license_doc
+                                        ? 'bg-green-100 text-green-800 hover:bg-green-200 dark:bg-green-900/40 dark:text-green-200 dark:hover:bg-green-900/60'
+                                        : 'bg-gray-100 text-gray-500 cursor-not-allowed dark:bg-gray-700 dark:text-gray-400'
+                                }`}
+                            >
                                 {client.has_license_doc ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
                                 Business License
-                            </span>
-                            <span className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs ${client.has_tin_doc ? 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-200' : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300'}`}>
+                                {client.has_license_doc && <ExternalLink size={11} />}
+                            </a>
+
+                            <a
+                                href={client.has_tin_doc ? `/client-management/${client.id}/documents/tin_document` : '#'}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => !client.has_tin_doc && e.preventDefault()}
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium transition ${
+                                    client.has_tin_doc
+                                        ? 'bg-green-100 text-green-800 hover:bg-green-200 dark:bg-green-900/40 dark:text-green-200 dark:hover:bg-green-900/60'
+                                        : 'bg-gray-100 text-gray-500 cursor-not-allowed dark:bg-gray-700 dark:text-gray-400'
+                                }`}
+                            >
                                 {client.has_tin_doc ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
                                 TIN Document
-                            </span>
+                                {client.has_tin_doc && <ExternalLink size={11} />}
+                            </a>
+
+                            {client.logo_url && (
+                                <a
+                                    href={`/client-management/${client.id}/documents/logo`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium bg-blue-100 text-blue-800 hover:bg-blue-200 dark:bg-blue-900/40 dark:text-blue-200 dark:hover:bg-blue-900/60"
+                                >
+                                    <ExternalLink size={11} />
+                                    Company Logo
+                                </a>
+                            )}
                         </div>
                     </Section>
 

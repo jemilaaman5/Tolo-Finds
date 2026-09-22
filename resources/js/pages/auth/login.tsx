@@ -79,7 +79,7 @@ export default function Login({
             autoComplete="email"
             value={data.email}
             onChange={(e) => setData('email', e.target.value)}
-            placeholder="you@example.com"
+            placeholder="Your Email"
             aria-invalid={!!errors.email}
           />
           <InputError message={errors.email} />

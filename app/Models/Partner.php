@@ -71,11 +71,12 @@ class Partner extends Model
             'id'               => $this->id,
             'slug'             => $this->slug,
             'name'             => $this->name,
-            'logo_url'         => $this->logo
-                ? (str_starts_with($this->logo, 'http')
-                    ? $this->logo
-                    : asset('storage/' . $this->logo))
-                : null,
+          
+            'logo_url' => $this->logo
+    ? (str_starts_with($this->logo, 'http')
+        ? $this->logo
+        : asset('storage/admin/' . $this->logo))
+    : null,
             'website_url'      => $this->website_url,
             'description'      => $this->description ?? '',
             'partnership_type' => $this->partnership_type,

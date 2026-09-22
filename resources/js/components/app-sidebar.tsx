@@ -21,86 +21,79 @@ interface ProtectedNavItem extends NavItem {
     permission?: string;
 }
 
+
 const mainNavItems: ProtectedNavItem[] = [
     {
         title: 'Dashboard',
-        href: dashboard(),
+        href: '/dashboard',
         icon: LayoutGrid,
+        // No permission — every authenticated user sees it
     },
-
-
-
     {
-    title: 'New Applications',
-    href: '/new-applications',
-    icon: FilePlus2,
-    permission: 'new application',
-},
-
-{
-    title: 'Corporate Onboarding',
-    href: '/client-onboarding',
-    icon: BuildingIcon
-    // permission: 'client management',   ← optional
-},
-
-
-{
-    title: 'Blog Management',
-    href: '/blog-management',
-    icon: FileText,
-    // permission: 'blog management',   ← commented while wiring
-},
-{
-    title: 'Service Management',
-    href: '/service-management',
-    icon: Briefcase,
-    // permission: 'service management',   ← commented while wiring
-},
-
-{
-    title: 'New Request',
-    href: '/new-request',
-    icon: PlusCircle,
-    // permission: 'new request',   ← commented while wiring
-},
-{
-    title: 'Service Request',
-    href: '/service-request',
-    icon: Wrench,
-    // permission: 'service request',   ← commented while wiring
-},
-
-{
-    title: 'Client Management',
-    href: '/client-management',
-    icon: Users,
-    // permission: 'client management',   ← commented while wiring
-},
-{
-    title: 'Provider Management',
-    href: '/provider-management',
-    icon: UserCog2Icon,
-    // permission: 'provider management',   ← commented while wiring
-},
+        title: 'New Applications',
+        href: '/new-applications',
+        icon: FilePlus2,
+        permission: 'new application',
+    },
     {
-    title: 'Advertisement',
-    href: '/advertisement',
-    icon: MegaphoneIcon,
-    // permission: 'advertisement',   ← commented while wiring
-},
-
-{
-    title: 'Contact Messages',
-    href: '/contact-messages',
-    icon: MailIcon,
-    // permission: 'view contact messages',   ← commented while wiring
-},
+        title: 'Corporate Onboarding',
+        href: '/client-onboarding',
+        icon: BuildingIcon,
+        permission: 'manage client onboarding',
+    },
+    {
+        title: 'Blog Management',
+        href: '/blog-management',
+        icon: FileText,
+        permission: 'manage blog',
+    },
+    {
+        title: 'Service Management',
+        href: '/service-management',
+        icon: Briefcase,
+        permission: 'manage services',
+    },
+    {
+        title: 'New Request',
+        href: '/new-request',
+        icon: PlusCircle,
+        permission: 'manage service requests',
+    },
+    {
+        title: 'Service Request',
+        href: '/service-request',
+        icon: Wrench,
+        permission: 'create service request',
+    },
+    {
+        title: 'Client Management',
+        href: '/client-management',
+        icon: Users,
+        permission: 'manage clients',
+    },
+    {
+        title: 'Provider Management',
+        href: '/provider-management',
+        icon: UserCog2Icon,
+        permission: 'manage providers',
+    },
+    {
+        title: 'Advertisement',
+        href: '/advertisement',
+        icon: MegaphoneIcon,
+        permission: 'manage advertisements',
+    },
+    {
+        title: 'Contact Messages',
+        href: '/contact-messages',
+        icon: MailIcon,
+        permission: 'view contact messages',
+    },
     {
         title: 'Reports',
         href: '/reports',
-        icon: FileText,
-    // permission: 'view reports',   ← commented while wiring
+        icon: ClipboardList,
+        permission: 'view reports',
     },
 ];
 

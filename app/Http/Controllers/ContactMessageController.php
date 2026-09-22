@@ -3,8 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\ContactSubmission;
-use App\Models\User;
+use App\Mail\ContactReplyMail;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -13,12 +14,11 @@ class ContactMessageController extends Controller
 {
     public function index(Request $request): Response
     {
-        $search   = trim((string) $request->get('search', ''));
-        $status   = $request->get('status', 'all'); // all | new | read | replied | archived
-        $priority = $request->get('priority', 'all'); // all | low | normal | high | urgent
-        $sort     = $request->get('sort', 'latest'); // latest | oldest | unread
+        $search = trim((string) $request->get('search', ''));
+        $status = $request->get('status', 'all');
+        $sort   = $request->get('sort', 'latest');
 
-        $query = ContactSubmission::query()->with('assignedUser:id,name');
+        $query = ContactSubmission::query();
 
         if ($search !== '') {
             $query->where(function ($q) use ($search) {
@@ -34,10 +34,6 @@ class ContactMessageController extends Controller
             $query->where('status', $status);
         }
 
-        if ($priority !== 'all') {
-            $query->where('priority', $priority);
-        }
-
         match ($sort) {
             'oldest' => $query->oldest(),
             'unread' => $query->where('is_read', false)->latest(),
@@ -51,38 +47,36 @@ class ContactMessageController extends Controller
         return Inertia::render('ContactMessages/Index', [
             'messages' => $messages,
             'filters'  => [
-                'search'   => $search,
-                'status'   => $status,
-                'priority' => $priority,
-                'sort'     => $sort,
+                'search' => $search,
+                'status' => $status,
+                'sort'   => $sort,
             ],
             'stats' => [
-                'total'    => ContactSubmission::count(),
-                'unread'   => ContactSubmission::where('is_read', false)->count(),
-                'new'      => ContactSubmission::where('status', 'new')->count(),
-                'replied'  => ContactSubmission::where('status', 'replied')->count(),
+                'total'   => ContactSubmission::count(),
+                'unread'  => ContactSubmission::where('is_read', false)->count(),
+                'new'     => ContactSubmission::where('status', 'new')->count(),
+                'replied' => ContactSubmission::where('status', 'replied')->count(),
+                'spam'    => ContactSubmission::where('status', 'spam')->count(),
             ],
         ]);
     }
 
     public function show(ContactSubmission $message): Response
     {
-        // Auto-mark as read when opened
         $message->markAsRead();
 
         return Inertia::render('ContactMessages/Show', [
-            'message' => $message->fresh()->load('assignedUser:id,name')->toAdminArray(),
-            'users'   => User::orderBy('name')->get(['id', 'name']),
+            'message' => $message->fresh()->toAdminArray(),
         ]);
     }
 
+    /**
+     * Update only the status (no priority, no notes).
+     */
     public function update(Request $request, ContactSubmission $message)
     {
         $data = $request->validate([
-            'status'      => ['required', Rule::in(['new', 'read', 'replied', 'archived', 'spam'])],
-            'priority'    => ['required', Rule::in(['low', 'normal', 'high', 'urgent'])],
-            'assigned_to' => ['nullable', 'exists:users,id'],
-            'notes'       => ['nullable', 'string', 'max:5000'],
+            'status' => ['required', Rule::in(['new', 'read', 'replied', 'closed', 'spam'])],
         ]);
 
         $message->update($data);
@@ -90,36 +84,33 @@ class ContactMessageController extends Controller
         return back()->with('success', 'Message updated successfully.');
     }
 
-    public function markRead(ContactSubmission $message)
+    public function reply(Request $request, ContactSubmission $message)
     {
-        $message->markAsRead();
-        return back()->with('success', 'Marked as read.');
+        $data = $request->validate([
+            'subject' => ['required', 'string', 'max:255'],
+            'body'    => ['required', 'string', 'max:10000'],
+        ]);
+
+        try {
+            Mail::to($message->email)->send(
+                new ContactReplyMail($message, $data['subject'], $data['body'])
+            );
+
+            $message->markAsReplied();
+
+            return back()->with('success', 'Reply sent successfully.');
+        } catch (\Exception $e) {
+            return back()->with('error', 'Failed to send email. Check your mail configuration.');
+        }
     }
 
-    public function markReplied(ContactSubmission $message)
-    {
-        $message->markAsReplied();
-        return back()->with('success', 'Marked as replied.');
-    }
-
-    public function markUnread(ContactSubmission $message)
+    public function markSpam(ContactSubmission $message)
     {
         $message->update([
-            'is_read' => false,
-            'status'  => $message->status === 'read' ? 'new' : $message->status,
+            'status'  => 'spam',
+            'is_read' => true,
         ]);
-        return back()->with('success', 'Marked as unread.');
-    }
 
-    public function archive(ContactSubmission $message)
-    {
-        $message->update(['status' => 'archived']);
-        return back()->with('success', 'Message archived.');
-    }
-
-    public function destroy(ContactSubmission $message)
-    {
-        $message->delete();
-        return back()->with('success', 'Message deleted.');
+        return back()->with('success', 'Marked as spam.');
     }
 }

@@ -2,8 +2,15 @@
 
 namespace App\Http\Controllers;
 
+use App\Mail\ApplicationApprovedMail;
+use App\Mail\ApplicationRejectedMail;
+use App\Models\Notification;
 use App\Models\Provider;
+use App\Models\ProviderDocument;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
@@ -83,22 +90,58 @@ class ProviderManagementController extends Controller
         ]);
     }
 
+    /**
+     * Approve a provider application.
+     * 🔒 Only `under_review` → can be approved.
+     */
     public function approve(Request $request, Provider $provider)
     {
-        abort_if($provider->status === 'approved', 400, 'Already approved.');
+        if ($provider->status !== 'under_review') {
+            return back()->with('error', 'Only applications under review can be approved.');
+        }
 
         $provider->update([
-            'status'      => 'approved',
-            'approved_at' => now(),
-            'reviewed_by' => $request->user()->id,
+            'status'           => 'approved',
+            'approved_at'      => now(),
+            'reviewed_by'      => $request->user()->id,
             'rejection_reason' => null,
         ]);
+
+        $providerUser = $provider->user;
+
+        // 🔔 In-app notification for the provider → status page
+        Notification::send([
+            'scope'          => 'user',
+            'target_user_id' => $providerUser->id,
+            'title'          => 'Application Approved 🎉',
+            'message'        => 'Your provider application has been approved. You can now receive bookings!',
+            'type'           => 'info',
+            'href'           => 'new-applications/status',
+            'user_id'        => Auth::id(),
+        ]);
+
+        // 📧 Email the provider
+        try {
+            Mail::to($providerUser->email)->send(
+                new ApplicationApprovedMail($provider, $providerUser)
+            );
+        } catch (\Exception $e) {
+            Log::error('Failed to send approval email: ' . $e->getMessage());
+        }
 
         return back()->with('success', "Provider \"{$provider->user->name}\" approved.");
     }
 
+    /**
+     * Reject a provider application.
+     * 🔒 Only `pending` or `under_review` → can be rejected.
+     */
     public function reject(Request $request, Provider $provider)
     {
+        if (! in_array($provider->status, ['pending', 'under_review'], true)) {
+            return back()->with('error', 'Only pending or under-review applications can be rejected.');
+        }
+
         $data = $request->validate([
             'rejection_reason' => ['required', 'string', 'min:10', 'max:2000'],
         ]);
@@ -109,6 +152,28 @@ class ProviderManagementController extends Controller
             'reviewed_by'      => $request->user()->id,
             'approved_at'      => null,
         ]);
+
+        $providerUser = $provider->user;
+
+        // 🔔 In-app notification for the provider → status page
+        Notification::send([
+            'scope'          => 'user',
+            'target_user_id' => $providerUser->id,
+            'title'          => 'Application Rejected',
+            'message'        => 'Your provider application was rejected. Please review the reason and resubmit.',
+            'type'           => 'info',
+            'href'           => 'new-applications/status',
+            'user_id'        => Auth::id(),
+        ]);
+
+        // 📧 Email the provider with the reason
+        try {
+            Mail::to($providerUser->email)->send(
+                new ApplicationRejectedMail($provider, $providerUser, $data['rejection_reason'])
+            );
+        } catch (\Exception $e) {
+            Log::error('Failed to send rejection email: ' . $e->getMessage());
+        }
 
         return back()->with('success', "Provider \"{$provider->user->name}\" rejected.");
     }
@@ -140,6 +205,33 @@ class ProviderManagementController extends Controller
         return redirect()
             ->route('provider-management.index')
             ->with('success', "Provider \"{$name}\" deleted.");
+    }
+
+    /**
+     * Preview an uploaded document (streams from the private local disk).
+     * Fixes the 404 on `provider-management.documents.preview`.
+     */
+    public function previewDocument(ProviderDocument $document)
+    {
+        // HR/Admin only — adjust to your permission system if needed
+        abort_unless(
+            Auth::user()?->hasAnyRole(['HR', 'Admin']),
+            403,
+            'You are not allowed to view this document.'
+        );
+
+        // Make sure the file actually exists on disk
+        abort_unless(
+            Storage::disk('local')->exists($document->file_path),
+            404,
+            'File not found on disk.'
+        );
+
+        // Stream the file to the browser with its real MIME type
+        return response()->file(
+            Storage::disk('local')->path($document->file_path),
+            ['Content-Type' => $document->mime_type ?? 'application/octet-stream']
+        );
     }
 
     /* ---------------- Transformers ---------------- */

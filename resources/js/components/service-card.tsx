@@ -16,7 +16,15 @@ const PRICE_LABEL: Record<Service['price_type'], string> = {
 
 export default function ServiceCard({ service, categorySlug }: Props) {
   const [imgFailed, setImgFailed] = useState(false);
-  const showImage = service.featured_image && !imgFailed;
+
+  // 👇 Build the full URL from the raw DB path
+  const imageUrl = service.featured_image
+    ? service.featured_image.startsWith('http')
+      ? service.featured_image
+      : `/storage/${service.featured_image}`
+    : null;
+
+  const showImage = !!imageUrl && !imgFailed;
 
   const priceDisplay =
     service.price_type === 'quote'
@@ -26,11 +34,14 @@ export default function ServiceCard({ service, categorySlug }: Props) {
       : 'Contact for price';
 
   return (
-    <div className="group bg-tolo-surface border border-tolo-border rounded-2xl overflow-hidden hover:border-tolo-green hover:shadow-lg transition-all flex flex-col">
+    <Link
+      href={`/services/${categorySlug}/${service.slug}`}
+      className="group bg-tolo-surface border border-tolo-border rounded-2xl overflow-hidden hover:border-tolo-green hover:shadow-lg transition-all flex flex-col"
+    >
       <div className="aspect-[16/10] overflow-hidden bg-tolo-surface relative">
         {showImage ? (
           <img
-            src={service.featured_image!}
+            src={imageUrl!}
             alt={service.title}
             loading="lazy"
             onError={() => setImgFailed(true)}
@@ -61,9 +72,8 @@ export default function ServiceCard({ service, categorySlug }: Props) {
 
         <div className="mt-4 pt-4 border-t border-tolo-border flex items-center justify-between">
           <span className="text-sm font-bold text-tolo-green">{priceDisplay}</span>
-       
         </div>
       </div>
-    </div>
+    </Link>
   );
 }

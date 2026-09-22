@@ -31,7 +31,7 @@ export interface NavItem {
 }
 
 /* ─────────────────────────────────────────────
- * Service Categories (NEW — dynamic from DB)
+ * Service Categories (dynamic from DB)
  * ───────────────────────────────────────────── */
 
 export interface ServiceCategory {
@@ -39,22 +39,32 @@ export interface ServiceCategory {
     slug: string;
     name: string;
     description: string;
-    image_url: string | null;
+    image: string | null;      // 👈 full URL, matches toFrontendArray()
+    sort_order: number;
+    status: boolean;
     featured?: boolean;
 }
+
+/* ─────────────────────────────────────────────
+ * Services
+ * ───────────────────────────────────────────── */
 
 export interface Service {
     id: number;
     slug: string;
     title: string;
     description: string;
-    featured_image: string | null;
+    featured_image: string | null;   // 👈 full URL, matches toFrontendArray()
     price: number | null;
     price_type: 'fixed' | 'hourly' | 'quote' | 'monthly';
     features: string[];
     technologies: string[];
     is_featured: boolean;
 }
+
+/* ─────────────────────────────────────────────
+ * Partner
+ * ───────────────────────────────────────────── */
 
 export interface Partner {
     id: number;
@@ -67,20 +77,9 @@ export interface Partner {
     is_featured: boolean;
 }
 
-export interface BlogItem {
-    id: number;
-    slug: string;
-    title: string;
-    excerpt: string;
-    featured_image: string | null;
-    date: string | null;
-    read_time: number;
-    category: string | null;
-    category_slug: string | null;
-    views: number;
-    is_featured: boolean;
-}
-
+/* ─────────────────────────────────────────────
+ * Blog
+ * ───────────────────────────────────────────── */
 
 export interface BlogCategory {
     id: number;
@@ -112,6 +111,10 @@ export interface BlogDetail extends BlogItem {
     } | null;
 }
 
+/* ─────────────────────────────────────────────
+ * Pagination
+ * ───────────────────────────────────────────── */
+
 export interface Paginated<T> {
     data: T[];
     current_page: number;
@@ -121,6 +124,15 @@ export interface Paginated<T> {
     links: { url: string | null; label: string; active: boolean }[];
 }
 
+/* ─────────────────────────────────────────────
+ * reCAPTCHA
+ * ───────────────────────────────────────────── */
+
+export interface RecaptchaConfig {
+    enabled: boolean;
+    site_key: string | null;
+}
+
 declare global {
     interface Window {
         grecaptcha: {
@@ -128,11 +140,6 @@ declare global {
             execute: (siteKey: string, options: { action: string }) => Promise<string>;
         };
     }
-}
-
-export interface RecaptchaConfig {
-    enabled: boolean;
-    site_key: string | null;
 }
 
 /* ─────────────────────────────────────────────
@@ -148,14 +155,15 @@ export interface SharedData {
     /** Service categories shared from the backend via HandleInertiaRequests */
     serviceCategories: ServiceCategory[];
 
-    /** Optional flash messages if you use them */
+    /** Optional flash messages */
     flash?: {
         success?: string;
         error?: string;
     };
 
+    recaptcha?: RecaptchaConfig;
+
     [key: string]: unknown;
-        recaptcha?: RecaptchaConfig;
 }
 
 /* ─────────────────────────────────────────────
@@ -171,5 +179,5 @@ export interface User {
     two_factor_enabled?: boolean;
     created_at: string;
     updated_at: string;
-    [key: string]: unknown; // This allows for additional properties...
+    [key: string]: unknown;
 }
