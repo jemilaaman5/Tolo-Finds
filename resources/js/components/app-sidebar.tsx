@@ -33,7 +33,7 @@ const mainNavItems: ProtectedNavItem[] = [
         title: 'New Applications',
         href: '/new-applications',
         icon: FilePlus2,
-        permission: 'new application',
+        permission: 'view new applications',
     },
     {
         title: 'Corporate Onboarding',

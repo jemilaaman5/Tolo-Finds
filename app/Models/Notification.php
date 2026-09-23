@@ -46,12 +46,6 @@ class Notification extends Model
 
     /* ─────────── Query scopes ─────────── */
 
-    /**
-     * Notifications visible to a given user:
-     *  - scope=user & target_user_id = me
-     *  - scope=role & target_role is one of my Spatie roles
-     *  - scope=all
-     */
     public function scopeVisibleTo(Builder $query, User $user): Builder
     {
         $roles = $user->getRoleNames()->all();
@@ -64,23 +58,18 @@ class Notification extends Model
                 if (! empty($roles)) {
                     $q->where('scope', 'role')->whereIn('target_role', $roles);
                 } else {
-                    $q->whereRaw('1 = 0'); // no roles → nothing
+                    $q->whereRaw('1 = 0');
                 }
             })
             ->orWhere('scope', 'all');
         });
     }
 
-    /**
-     * Only unread visible notifications.
-     */
     public function scopeUnreadFor(Builder $query, User $user): Builder
     {
         return $query->visibleTo($user)
             ->where(function (Builder $q) use ($user) {
-                // No pivot row at all → unread
                 $q->whereDoesntHave('recipients', fn ($q) => $q->where('user_id', $user->id))
-                  // Or pivot exists but read_at is null → unread
                   ->orWhereHas('recipients', fn ($q) => $q
                       ->where('user_id', $user->id)
                       ->whereNull('read_at'));
@@ -108,11 +97,31 @@ class Notification extends Model
         $this->recipients()->updateExistingPivot($user->id, ['read_at' => null]);
     }
 
-    /**
-     * Dispatch a new notification.
-     */
     public static function send(array $data): self
     {
         return static::create($data);
+    }
+
+    /* ─────────── Safe href ─────────── */
+
+    /**
+     * Return the href only if it's a well-formed internal path.
+     * Returns null for empty, absolute, or dangerous URLs.
+     */
+    public function safeHref(): ?string
+    {
+        if (empty($this->href)) {
+            return null;
+        }
+
+        if (! str_starts_with($this->href, '/')) {
+            return null;
+        }
+
+        if (str_contains($this->href, ':')) {
+            return null;
+        }
+
+        return $this->href;
     }
 }

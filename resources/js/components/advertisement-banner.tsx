@@ -1,6 +1,6 @@
-import { motion, useReducedMotion } from 'framer-motion';
-import { useMemo, useState } from 'react';
-import { Play, X, Sparkles } from 'lucide-react';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
+import { useEffect, useState } from 'react';
+import { Play, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
 
 interface AdvertisementData {
     id: number;
@@ -14,6 +14,12 @@ interface AdvertisementData {
 
 interface AdProps {
     ad: AdvertisementData | null;
+    /** Show the ad as a popup modal on mount (for video ads) */
+    asPopup?: boolean;
+    /** Seconds before the X button becomes clickable */
+    popupDelaySeconds?: number;
+    /** Remembers this ad for N hours so it doesn't reopen on every page load */
+    dismissForHours?: number;
 }
 
 function extractYouTubeId(url?: string | null): string | null {
@@ -24,20 +30,260 @@ function extractYouTubeId(url?: string | null): string | null {
     return m?.[1] ?? null;
 }
 
-export default function AdvertisementBanner({ ad }: AdProps) {
-    const prefersReducedMotion = useReducedMotion();
-    const [videoOpen, setVideoOpen] = useState(false);
+const STORAGE_PREFIX = 'ad_dismissed_';
 
-    const youtubeId = useMemo(
-        () => extractYouTubeId(ad?.video_url ?? null),
-        [ad?.video_url]
-    );
+export default function AdvertisementBanner({
+    ad,
+    asPopup = false,
+    popupDelaySeconds = 5,
+    dismissForHours = 6,
+}: AdProps) {
+    const prefersReducedMotion = useReducedMotion();
+    const [videoOpen, setVideoOpen] = useState(false);       // manual click (inline card)
+    const [popupOpen, setPopupOpen] = useState(false);
+    const [muted, setMuted] = useState(true);
+    const [canClose, setCanClose] = useState(popupDelaySeconds === 0);
+
+    /* ───── Popup logic — only for video ads marked asPopup ───── */
+    useEffect(() => {
+        if (!ad || !asPopup) return;
+        const youtubeId = extractYouTubeId(ad.video_url ?? null);
+        if (!youtubeId) return;
+
+        // Skip if user dismissed recently
+        const key = `${STORAGE_PREFIX}${ad.id}`;
+        const dismissedAt = Number(localStorage.getItem(key) ?? 0);
+        const hoursSince = (Date.now() - dismissedAt) / 36e5;
+        if (dismissedAt && hoursSince < dismissForHours) return;
+
+        // Small delay so it doesn't fight the hero animation
+        const openTimer = setTimeout(() => setPopupOpen(true), 1200);
+
+        return () => clearTimeout(openTimer);
+    }, [ad, asPopup, dismissForHours]);
+
+    /* ───── Countdown for X button ───── */
+    useEffect(() => {
+        if (!popupOpen || popupDelaySeconds === 0) return;
+        setCanClose(false);
+        const t = setTimeout(() => setCanClose(true), popupDelaySeconds * 1000);
+        return () => clearTimeout(t);
+    }, [popupOpen, popupDelaySeconds]);
+
+    /* ───── Lock body scroll while popup is open ───── */
+    useEffect(() => {
+        if (!popupOpen) return;
+        const prev = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        return () => {
+            document.body.style.overflow = prev;
+        };
+    }, [popupOpen]);
+
+    /* ───── ESC key closes ───── */
+    useEffect(() => {
+        if (!popupOpen) return;
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key === 'Escape' && canClose) closePopup();
+        };
+        document.addEventListener('keydown', onKey);
+        return () => document.removeEventListener('keydown', onKey);
+    }, [popupOpen, canClose]);
+
+    const closePopup = () => {
+        if (!canClose) return;
+        if (ad) {
+            localStorage.setItem(`${STORAGE_PREFIX}${ad.id}`, String(Date.now()));
+        }
+        setPopupOpen(false);
+    };
 
     if (!ad) return null;
 
-    const clickable = !!ad.link_url && !youtubeId;
+    const youtubeId = extractYouTubeId(ad.video_url ?? null);
+    const hasVideo = !!youtubeId;
+    const clickable = !!ad.link_url && !hasVideo;
 
-    /* ---------- Animation variants ---------- */
+    /* ───── Shared video iframe ───── */
+    const videoIframe = (key: string) =>
+        youtubeId && (
+            <iframe
+                key={key}
+                src={`https://www.youtube.com/embed/${youtubeId}?autoplay=1&mute=${
+                    muted ? 1 : 0
+                }&loop=1&playlist=${youtubeId}&controls=0&showinfo=0&rel=0&modestbranding=1&playsinline=1&disablekb=1&iv_load_policy=3`}
+                title={ad.title}
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                className="absolute inset-0 h-full w-full pointer-events-none"
+            />
+        );
+
+    /* ───── Mute toggle button ───── */
+    const muteButton = (
+        <button
+            type="button"
+            aria-label={muted ? 'Unmute video' : 'Mute video'}
+            onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setMuted((m) => !m);
+            }}
+            className="absolute bottom-3 right-3 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition hover:bg-black/75"
+        >
+            {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+        </button>
+    );
+
+    /* ══════════════════════════════════════════════════════════
+       POPUP MODE (for video ads)
+       ══════════════════════════════════════════════════════════ */
+    if (asPopup && hasVideo) {
+        return (
+            <>
+                {/* Inline fallback card — visible when popup is closed */}
+                <InlineCard
+                    ad={ad}
+                    onPlay={() => setPopupOpen(true)}
+                    muted={muted}
+                    setMuted={setMuted}
+                />
+
+                <AnimatePresence>
+                    {popupOpen && (
+                        <motion.div
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            exit={{ opacity: 0 }}
+                            transition={{ duration: 0.25 }}
+                            className="fixed inset-0 z-[100] flex items-center justify-center p-4"
+                            onClick={closePopup}
+                        >
+                            {/* Backdrop */}
+                            <div
+                                className="absolute inset-0 bg-black/80 backdrop-blur-sm"
+                                aria-hidden
+                            />
+
+                            {/* Modal card */}
+                            <motion.div
+                                initial={{ scale: 0.94, opacity: 0, y: 12 }}
+                                animate={{ scale: 1, opacity: 1, y: 0 }}
+                                exit={{ scale: 0.94, opacity: 0, y: 12 }}
+                                transition={{ type: 'spring', stiffness: 260, damping: 26 }}
+                                className="relative w-full max-w-md sm:max-w-lg"
+                                onClick={(e) => e.stopPropagation()}
+                            >
+                                {/* Close button — disabled until countdown ends */}
+                                <button
+                                    type="button"
+                                    onClick={closePopup}
+                                    disabled={!canClose}
+                                    aria-label={
+                                        canClose
+                                            ? 'Close advertisement'
+                                            : `Close available in ${popupDelaySeconds}s`
+                                    }
+                                    className={`absolute -top-12 right-0 z-30 flex h-10 w-10 items-center justify-center rounded-full text-white shadow-lg transition ${
+                                        canClose
+                                            ? 'bg-white/15 backdrop-blur-md hover:bg-white/25 cursor-pointer'
+                                            : 'bg-white/5 backdrop-blur-md cursor-not-allowed opacity-60'
+                                    }`}
+                                >
+                                    <X className="h-5 w-5" />
+
+                                    {/* Countdown ring */}
+                                    {!canClose && (
+                                        <span className="absolute inset-0 rounded-full border-2 border-white/30">
+                                            <motion.span
+                                                className="absolute inset-0 rounded-full border-2 border-tolo-yellow"
+                                                initial={{ pathLength: 0 }}
+                                                animate={{ pathLength: 1 }}
+                                                transition={{
+                                                    duration: popupDelaySeconds,
+                                                    ease: 'linear',
+                                                }}
+                                                style={{
+                                                    clipPath: 'inset(0 0 0 0)',
+                                                }}
+                                            />
+                                        </span>
+                                    )}
+                                </button>
+
+                                <div className="overflow-hidden rounded-2xl border border-tolo-border bg-tolo-surface shadow-2xl">
+                                    {/* Video area */}
+                                    <div className="relative aspect-[9/16] max-h-[70vh] w-full overflow-hidden bg-black">
+                                        {videoIframe(`popup-${ad.id}`)}
+                                        {muteButton}
+
+                                        <span className="absolute top-3 left-3 z-20 inline-flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-xs font-semibold text-white backdrop-blur-sm">
+                                            <Play className="h-3 w-3" fill="currentColor" />
+                                            Sponsored
+                                        </span>
+                                    </div>
+
+                                    {/* Text block */}
+                                    <div className="p-5 sm:p-6">
+                                        <h3 className="text-lg sm:text-xl font-extrabold text-tolo-text leading-tight">
+                                            {ad.title}
+                                        </h3>
+                                        {ad.description && (
+                                            <p className="mt-2 text-sm text-tolo-text-muted leading-relaxed line-clamp-2">
+                                                {ad.description}
+                                            </p>
+                                        )}
+                                        {ad.cta_text && ad.link_url && (
+                                            <a
+                                                href={`/ad/${ad.id}/click`}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-tolo-green px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-tolo-green-dark"
+                                            >
+                                                {ad.cta_text}
+                                                <span aria-hidden>→</span>
+                                            </a>
+                                        )}
+                                    </div>
+                                </div>
+                            </motion.div>
+                        </motion.div>
+                    )}
+                </AnimatePresence>
+            </>
+        );
+    }
+
+    /* ══════════════════════════════════════════════════════════
+       INLINE MODE (image ads and non-popup video ads)
+       ══════════════════════════════════════════════════════════ */
+    return (
+        <InlineCard
+            ad={ad}
+            onPlay={() => setVideoOpen(true)}
+            muted={muted}
+            setMuted={setMuted}
+        />
+    );
+}
+
+/* ══════════════════════════════════════════════════════════════
+   INLINE CARD
+   ══════════════════════════════════════════════════════════════ */
+function InlineCard({
+    ad,
+    onPlay,
+    muted,
+    setMuted,
+}: {
+    ad: AdvertisementData;
+    onPlay: () => void;
+    muted: boolean;
+    setMuted: (fn: (m: boolean) => boolean) => void;
+}) {
+    const prefersReducedMotion = useReducedMotion();
+    const youtubeId = extractYouTubeId(ad.video_url ?? null);
+    const hasVideo = !!youtubeId;
+    const clickable = !!ad.link_url && !hasVideo;
 
     const containerVariants = {
         hidden: { opacity: 0, y: prefersReducedMotion ? 0 : 24 },
@@ -61,88 +307,76 @@ export default function AdvertisementBanner({ ad }: AdProps) {
         },
     };
 
-    const imageVariants = {
-        hidden: { opacity: 0, scale: prefersReducedMotion ? 1 : 1.06 },
-        visible: {
-            opacity: 1,
-            scale: 1,
-            transition: { duration: 0.8, ease: [0.22, 1, 0.36, 1] as const },
-        },
-    };
-
-    /* ---------- Card content ---------- */
+    const mediaColumn = (
+        <motion.div
+            variants={childVariants}
+            className={`relative overflow-hidden bg-black ${
+                hasVideo
+                    ? 'aspect-[9/16] md:aspect-auto md:min-h-[440px]'
+                    : 'aspect-[16/9] md:aspect-auto md:h-full'
+            }`}
+        >
+            {hasVideo ? (
+                <>
+                    <iframe
+                        src={`https://www.youtube.com/embed/${youtubeId}?autoplay=1&mute=${
+                            muted ? 1 : 0
+                        }&loop=1&playlist=${youtubeId}&controls=0&showinfo=0&rel=0&modestbranding=1&playsinline=1&disablekb=1&iv_load_policy=3`}
+                        title={ad.title}
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                        className="absolute inset-0 h-full w-full pointer-events-none"
+                    />
+                    <button
+                        type="button"
+                        aria-label={muted ? 'Unmute video' : 'Mute video'}
+                        onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setMuted((m) => !m);
+                        }}
+                        className="absolute bottom-3 right-3 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition hover:bg-black/75"
+                    >
+                        {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                    </button>
+                    <span className="absolute top-3 left-3 z-20 inline-flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-xs font-semibold text-white backdrop-blur-sm">
+                        <Play className="h-3 w-3" fill="currentColor" />
+                        Video
+                    </span>
+                </>
+            ) : ad.image ? (
+                <img
+                    src={ad.image}
+                    alt={ad.title}
+                    loading="lazy"
+                    className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-[1.04]"
+                />
+            ) : (
+                <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-tolo-green-light to-tolo-surface">
+                    <Sparkles className="h-12 w-12 text-tolo-green" />
+                </div>
+            )}
+        </motion.div>
+    );
 
     const cardContent = (
         <motion.div
             variants={containerVariants}
             initial="hidden"
             whileInView="visible"
-            viewport={{ once: true, amount: 0.25 }}
+            viewport={{ once: true, amount: 0.15 }}
             whileHover={
-                prefersReducedMotion
+                prefersReducedMotion || hasVideo
                     ? undefined
                     : { y: -4, transition: { duration: 0.25 } }
             }
             className="group relative block overflow-hidden rounded-2xl border border-tolo-border bg-tolo-surface transition-shadow hover:border-tolo-green hover:shadow-xl"
         >
             <div className="grid gap-0 md:grid-cols-[1.2fr_1fr]">
-                {/* Left — Image / Video preview */}
-                {(ad.image || youtubeId) && (
-                    <motion.div
-                        variants={imageVariants}
-                        className="relative aspect-[16/9] overflow-hidden bg-tolo-bg-soft md:aspect-auto md:h-full"
-                    >
-                        {ad.image ? (
-                            <img
-                                src={ad.image}
-                                alt={ad.title}
-                                loading="lazy"
-                                className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-[1.04]"
-                            />
-                        ) : (
-                            <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-tolo-green-light to-tolo-surface">
-                                <Sparkles className="h-12 w-12 text-tolo-green" />
-                            </div>
-                        )}
+                {(hasVideo || ad.image) && mediaColumn}
 
-                        {/* Video play overlay — span, not button, so it never triggers the outer anchor */}
-                        {youtubeId && (
-                            <span
-                                role="button"
-                                tabIndex={0}
-                                aria-label="Play video"
-                                onClick={(e) => {
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    setVideoOpen(true);
-                                }}
-                                onKeyDown={(e) => {
-                                    if (e.key === 'Enter' || e.key === ' ') {
-                                        e.preventDefault();
-                                        setVideoOpen(true);
-                                    }
-                                }}
-                                style={{ zIndex: 10 }}
-                                className="absolute inset-0 flex cursor-pointer items-center justify-center bg-black/25 transition hover:bg-black/40"
-                            >
-                                <motion.span
-                                    initial={{ scale: 0.9 }}
-                                    whileHover={{ scale: 1.08 }}
-                                    whileTap={{ scale: 0.96 }}
-                                    transition={{ type: 'spring', stiffness: 320, damping: 20 }}
-                                    className="flex h-16 w-16 items-center justify-center rounded-full bg-white/95 shadow-lg"
-                                >
-                                    <Play className="h-7 w-7 text-tolo-green" fill="currentColor" />
-                                </motion.span>
-                            </span>
-                        )}
-                    </motion.div>
-                )}
-
-                {/* Right — Text */}
                 <div
                     className={`flex flex-col justify-center p-8 lg:p-10 ${
-                        !ad.image && !youtubeId ? 'md:col-span-2' : ''
+                        !hasVideo && !ad.image ? 'md:col-span-2' : ''
                     }`}
                 >
                     <motion.span
@@ -168,27 +402,22 @@ export default function AdvertisementBanner({ ad }: AdProps) {
                         </motion.p>
                     )}
 
-                    {ad.cta_text && (
+                    {ad.cta_text && ad.link_url && (
                         <motion.div variants={childVariants} className="mt-6">
-                            <motion.span
-                                whileHover={
-                                    prefersReducedMotion ? undefined : { scale: 1.03 }
-                                }
-                                whileTap={
-                                    prefersReducedMotion ? undefined : { scale: 0.97 }
-                                }
-                                transition={{ type: 'spring', stiffness: 320, damping: 20 }}
+                            <a
+                                href={`/ad/${ad.id}/click`}
+                                target="_blank"
+                                rel="noopener noreferrer"
                                 className="inline-flex w-fit items-center gap-1.5 rounded-xl bg-tolo-green px-6 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-tolo-green-dark"
                             >
                                 {ad.cta_text}
                                 <span aria-hidden>→</span>
-                            </motion.span>
+                            </a>
                         </motion.div>
                     )}
                 </div>
             </div>
 
-            {/* Animated accent line at the bottom */}
             <motion.div
                 className="absolute bottom-0 left-0 h-[3px] bg-gradient-to-r from-tolo-green via-tolo-yellow to-tolo-green"
                 initial={{ width: '0%' }}
@@ -199,9 +428,7 @@ export default function AdvertisementBanner({ ad }: AdProps) {
         </motion.div>
     );
 
-    /* ---------- Wrapper: anchor only when no video ---------- */
-
-    const wrapper = clickable ? (
+    return clickable ? (
         <a
             href={`/ad/${ad.id}/click`}
             target="_blank"
@@ -211,51 +438,6 @@ export default function AdvertisementBanner({ ad }: AdProps) {
             {cardContent}
         </a>
     ) : (
-        <div className="block">{cardContent}</div>
-    );
-
-    return (
-        <>
-            {wrapper}
-
-            {/* Lightbox for YouTube video */}
-            {videoOpen && youtubeId && (
-                <motion.div
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4"
-                    onClick={() => setVideoOpen(false)}
-                >
-                    <motion.div
-                        initial={{ scale: 0.9, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        transition={{ type: 'spring', stiffness: 240, damping: 26 }}
-                        className="relative w-full max-w-4xl"
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <button
-                            type="button"
-                            aria-label="Close video"
-                            onClick={() => setVideoOpen(false)}
-                            className="absolute -top-12 right-0 flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-1.5 text-sm font-medium text-white backdrop-blur-sm transition hover:bg-white/20"
-                        >
-                            <X className="h-4 w-4" />
-                            Close
-                        </button>
-
-                        <div className="aspect-video overflow-hidden rounded-2xl bg-black shadow-2xl">
-                            <iframe
-                                src={`https://www.youtube.com/embed/${youtubeId}?autoplay=1&mute=1&rel=0&modestbranding=1&playsinline=1`}
-                                title={ad.title}
-                                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                                allowFullScreen
-                                className="h-full w-full"
-                            />
-                        </div>
-                    </motion.div>
-                </motion.div>
-            )}
-        </>
+        cardContent
     );
 }

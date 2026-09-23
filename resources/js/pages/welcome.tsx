@@ -1,15 +1,24 @@
 import SiteLayout from '@/layouts/site-layout';
 import { Link } from '@inertiajs/react';
 import { useState, useEffect, useRef } from 'react';
+import { motion, useReducedMotion } from 'framer-motion';
 import { useServiceCategories } from '@/hooks/useServiceCategories';
 import CategoryCard from '@/components/category-card';
+import AdvertisementBanner from '@/components/advertisement-banner';
 import type { Partner, BlogItem } from '@/types';
+import {
+    fadeUp,
+    staggerContainer,
+    scaleIn,
+    viewportOnce,
+} from '@/lib/motion';
 
 interface AdvertisementData {
     id: number;
     title: string;
     description: string;
     image: string | null;
+    video_url?: string | null;
     link_url: string | null;
     cta_text: string | null;
 }
@@ -18,73 +27,40 @@ interface Props {
     partners: Partner[];
     latestBlogs: BlogItem[];
     topAd?: AdvertisementData | null;
+    bottomAd?: AdvertisementData | null;
 }
 
-export default function Welcome({ partners, latestBlogs, topAd }: Props) {
+export default function Welcome({ partners, latestBlogs, topAd, bottomAd }: Props) {
     return (
         <SiteLayout title="Find Trusted Local Services in Ethiopia">
             <Hero />
+
             {topAd && <AdvertisementBanner ad={topAd} />}
+
             <FeaturedCategories />
             <HowItWorks />
             <Partners partners={partners} />
             <LatestBlogs blogs={latestBlogs} />
+
+            {bottomAd && (
+                <section className="bg-tolo-bg-soft">
+                    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 lg:py-16">
+                        <AdvertisementBanner ad={bottomAd} />
+                    </div>
+                </section>
+            )}
+
             <CTASection />
         </SiteLayout>
     );
 }
 
-/* ---------------- ADVERTISEMENT BANNER ---------------- */
-function AdvertisementBanner({ ad }: { ad: AdvertisementData }) {
-    return (
-        <section className="bg-tolo-bg">
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 lg:pt-16">
-                <a
-                    href={ad.link_url ? `/ad/${ad.id}/click` : '#'}
-                    target={ad.link_url ? '_blank' : undefined}
-                    rel={ad.link_url ? 'noopener noreferrer' : undefined}
-                    className="group block overflow-hidden rounded-2xl border border-tolo-border bg-tolo-surface transition-all hover:border-tolo-green hover:shadow-lg"
-                >
-                    <div className="grid gap-0 md:grid-cols-[1.2fr_1fr]">
-                        {ad.image && (
-                            <div className="aspect-[16/9] overflow-hidden bg-tolo-bg-soft md:aspect-auto md:h-full">
-                                <img
-                                    src={ad.image}
-                                    alt={ad.title}
-                                    loading="lazy"
-                                    className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
-                                />
-                            </div>
-                        )}
-                        <div className={`flex flex-col justify-center p-8 lg:p-10 ${!ad.image ? 'md:col-span-2' : ''}`}>
-                            <span className="inline-block w-fit rounded-full bg-tolo-green-light border border-tolo-border px-3 py-1 text-xs font-semibold text-tolo-green mb-3">
-                                Sponsored
-                            </span>
-                            <h3 className="text-2xl sm:text-3xl font-extrabold text-tolo-text leading-tight">
-                                {ad.title}
-                            </h3>
-                            {ad.description && (
-                                <p className="mt-3 text-sm sm:text-base text-tolo-text-muted leading-relaxed line-clamp-3">
-                                    {ad.description}
-                                </p>
-                            )}
-                            {ad.cta_text && (
-                                <span className="mt-6 inline-flex w-fit items-center gap-1 rounded-xl bg-tolo-green hover:bg-tolo-green-dark px-6 py-3 text-sm font-semibold text-white transition-colors">
-                                    {ad.cta_text}
-                                    <span aria-hidden>→</span>
-                                </span>
-                            )}
-                        </div>
-                    </div>
-                </a>
-            </div>
-        </section>
-    );
-}
-
-/* ---------------- HERO ---------------- */
+/* ══════════════════════════════════════════════════════════════
+   HERO
+   ══════════════════════════════════════════════════════════════ */
 function Hero() {
     const [query, setQuery] = useState('');
+    const reduce = useReducedMotion();
 
     const handleSearch = (e: React.FormEvent) => {
         e.preventDefault();
@@ -92,6 +68,27 @@ function Hero() {
         if (!q) return;
         window.location.href = `/search?q=${encodeURIComponent(q)}`;
     };
+
+    const heroStagger = {
+        hidden: {},
+        visible: {
+            transition: {
+                staggerChildren: 0.12,
+                delayChildren: 0.1,
+            },
+        },
+    };
+
+    const heroChild = reduce
+        ? { hidden: {}, visible: {} }
+        : {
+              hidden: { opacity: 0, y: 20 },
+              visible: {
+                  opacity: 1,
+                  y: 0,
+                  transition: { duration: 0.6, ease: [0.22, 1, 0.36, 1] as const },
+              },
+          };
 
     return (
         <section className="relative overflow-hidden bg-gradient-to-b from-tolo-green-light to-tolo-bg">
@@ -106,19 +103,36 @@ function Hero() {
             />
 
             <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-24">
-                <div className="max-w-3xl">
-                    <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-tolo-surface border border-tolo-border text-xs font-semibold text-tolo-green mb-5">
+                <motion.div
+                    className="max-w-3xl"
+                    initial="hidden"
+                    animate="visible"
+                    variants={heroStagger}
+                >
+                    <motion.span
+                        variants={heroChild}
+                        className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-tolo-surface border border-tolo-border text-xs font-semibold text-tolo-green mb-5"
+                    >
                         Trusted across Ethiopia
-                    </span>
-                    <h1 className="text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-tolo-text leading-tight">
+                    </motion.span>
+
+                    <motion.h1
+                        variants={heroChild}
+                        className="text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-tolo-text leading-tight"
+                    >
                         Find Trusted. <span className="text-tolo-green">Book Easily.</span>{' '}
                         <span className="text-tolo-yellow">Get It Done.</span>
-                    </h1>
-                    <p className="mt-6 text-lg text-tolo-text-muted max-w-2xl">
-                        Discover verified local service providers in Addis Ababa and across Ethiopia — all in one place.
-                    </p>
+                    </motion.h1>
 
-                    <form
+                    <motion.p
+                        variants={heroChild}
+                        className="mt-6 text-lg text-tolo-text-muted max-w-2xl"
+                    >
+                        Discover verified local service providers in Addis Ababa and across Ethiopia — all in one place.
+                    </motion.p>
+
+                    <motion.form
+                        variants={heroChild}
                         onSubmit={handleSearch}
                         className="mt-8 flex flex-col sm:flex-row gap-3 bg-tolo-surface rounded-2xl p-2 border border-tolo-border shadow-sm max-w-2xl"
                     >
@@ -129,15 +143,20 @@ function Hero() {
                             placeholder="What service do you need? (e.g., Plumber, Cleaner)"
                             className="flex-1 px-4 py-3 rounded-xl outline-none text-tolo-text placeholder-tolo-text-muted bg-transparent"
                         />
-                        <button
+                        <motion.button
                             type="submit"
+                            whileHover={{ scale: 1.03 }}
+                            whileTap={{ scale: 0.97 }}
                             className="bg-tolo-green hover:bg-tolo-green-dark text-white font-semibold px-6 py-3 rounded-xl transition flex items-center justify-center gap-2"
                         >
                             Find a Service
-                        </button>
-                    </form>
+                        </motion.button>
+                    </motion.form>
 
-                    <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-2">
+                    <motion.div
+                        variants={heroChild}
+                        className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-2"
+                    >
                         <Link
                             href="/providers/register"
                             className="text-sm font-semibold text-tolo-text hover:text-tolo-green underline underline-offset-4"
@@ -149,49 +168,74 @@ function Hero() {
                             <span>4.8 Average Rating</span>
                             <span>Serving All of Ethiopia</span>
                         </div>
-                    </div>
-                </div>
+                    </motion.div>
+                </motion.div>
             </div>
         </section>
     );
 }
 
-/* ---------------- FEATURED CATEGORIES ---------------- */
+/* ══════════════════════════════════════════════════════════════
+   FEATURED CATEGORIES
+   ══════════════════════════════════════════════════════════════ */
 function FeaturedCategories() {
     const { featured, categories } = useServiceCategories();
+    const reduce = useReducedMotion();
 
     return (
         <section className="py-16 lg:py-20 bg-tolo-bg">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-                <div className="text-center max-w-2xl mx-auto mb-12">
+                <motion.div
+                    className="text-center max-w-2xl mx-auto mb-12"
+                    initial={reduce ? false : 'hidden'}
+                    whileInView={reduce ? undefined : 'visible'}
+                    viewport={viewportOnce}
+                    variants={fadeUp}
+                >
                     <h2 className="text-3xl sm:text-4xl font-extrabold text-tolo-text">
                         Explore Our Core Services
                     </h2>
                     <p className="mt-3 text-tolo-text-muted">
                         Professional help for every corner of your home, office, and daily life.
                     </p>
-                </div>
+                </motion.div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+                <motion.div
+                    className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6"
+                    initial={reduce ? false : 'hidden'}
+                    whileInView={reduce ? undefined : 'visible'}
+                    viewport={viewportOnce}
+                    variants={staggerContainer}
+                >
                     {featured.map((cat) => (
-                        <CategoryCard key={cat.slug} category={cat} />
+                        <motion.div key={cat.slug} variants={scaleIn}>
+                            <CategoryCard category={cat} />
+                        </motion.div>
                     ))}
-                </div>
+                </motion.div>
 
-                <div className="text-center mt-10">
+                <motion.div
+                    className="text-center mt-10"
+                    initial={reduce ? false : 'hidden'}
+                    whileInView={reduce ? undefined : 'visible'}
+                    viewport={viewportOnce}
+                    variants={fadeUp}
+                >
                     <Link
                         href="/services"
                         className="inline-block border border-tolo-green text-tolo-green hover:bg-tolo-green hover:text-white font-semibold px-6 py-3 rounded-xl transition"
                     >
                         View All {categories.length} Categories
                     </Link>
-                </div>
+                </motion.div>
             </div>
         </section>
     );
 }
 
-/* ---------------- HOW IT WORKS ---------------- */
+/* ══════════════════════════════════════════════════════════════
+   HOW IT WORKS
+   ══════════════════════════════════════════════════════════════ */
 const STEPS = [
     {
         n: '1',
@@ -211,42 +255,77 @@ const STEPS = [
 ];
 
 function HowItWorks() {
+    const reduce = useReducedMotion();
+
     return (
         <section className="py-16 lg:py-20 bg-tolo-green-light">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-                <div className="text-center max-w-2xl mx-auto mb-14">
+                <motion.div
+                    className="text-center max-w-2xl mx-auto mb-14"
+                    initial={reduce ? false : 'hidden'}
+                    whileInView={reduce ? undefined : 'visible'}
+                    viewport={viewportOnce}
+                    variants={fadeUp}
+                >
                     <h2 className="text-3xl sm:text-4xl font-extrabold text-tolo-text">
                         How TOLO Finds Works
                     </h2>
-                    <p className="mt-3 text-tolo-text-muted">Getting trusted help in three simple steps.</p>
-                </div>
+                    <p className="mt-3 text-tolo-text-muted">
+                        Getting trusted help in three simple steps.
+                    </p>
+                </motion.div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+                <motion.div
+                    className="grid grid-cols-1 md:grid-cols-3 gap-8"
+                    initial={reduce ? false : 'hidden'}
+                    whileInView={reduce ? undefined : 'visible'}
+                    viewport={viewportOnce}
+                    variants={staggerContainer}
+                >
                     {STEPS.map((s) => (
-                        <div key={s.n} className="bg-tolo-surface rounded-2xl p-8 border border-tolo-border shadow-sm">
-                            <div className="w-14 h-14 rounded-full bg-tolo-green text-white text-xl font-extrabold flex items-center justify-center mb-5">
+                        <motion.div
+                            key={s.n}
+                            variants={fadeUp}
+                            whileHover={{ y: -6, transition: { duration: 0.25 } }}
+                            className="bg-tolo-surface rounded-2xl p-8 border border-tolo-border shadow-sm"
+                        >
+                            <motion.div
+                                className="w-14 h-14 rounded-full bg-tolo-green text-white text-xl font-extrabold flex items-center justify-center mb-5"
+                                whileHover={{ scale: 1.1, rotate: -5 }}
+                                transition={{ duration: 0.25 }}
+                            >
                                 {s.n}
-                            </div>
+                            </motion.div>
                             <h3 className="font-bold text-xl text-tolo-text">{s.title}</h3>
-                            <p className="mt-3 text-sm text-tolo-text-muted leading-relaxed">{s.desc}</p>
-                        </div>
+                            <p className="mt-3 text-sm text-tolo-text-muted leading-relaxed">
+                                {s.desc}
+                            </p>
+                        </motion.div>
                     ))}
-                </div>
+                </motion.div>
 
-                <div className="text-center mt-12">
+                <motion.div
+                    className="text-center mt-12"
+                    initial={reduce ? false : 'hidden'}
+                    whileInView={reduce ? undefined : 'visible'}
+                    viewport={viewportOnce}
+                    variants={fadeUp}
+                >
                     <Link
                         href="/guides/how-it-works"
                         className="inline-block bg-tolo-green hover:bg-tolo-green-dark text-white font-semibold px-6 py-3 rounded-xl transition"
                     >
                         Learn More
                     </Link>
-                </div>
+                </motion.div>
             </div>
         </section>
     );
 }
 
-/* ---------------- PARTNERS CAROUSEL ---------------- */
+/* ══════════════════════════════════════════════════════════════
+   PARTNERS CAROUSEL
+   ══════════════════════════════════════════════════════════════ */
 function Partners({ partners }: { partners: Partner[] }) {
     const scrollerRef = useRef<HTMLDivElement>(null);
 
@@ -260,9 +339,7 @@ function Partners({ partners }: { partners: Partner[] }) {
 
         const tick = () => {
             offset += speed;
-            if (offset >= el.scrollWidth / 2) {
-                offset = 0;
-            }
+            if (offset >= el.scrollWidth / 2) offset = 0;
             el.scrollLeft = offset;
             frame = requestAnimationFrame(tick);
         };
@@ -276,7 +353,13 @@ function Partners({ partners }: { partners: Partner[] }) {
     return (
         <section className="py-16 lg:py-20 bg-tolo-bg">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mb-10">
-                <div className="text-center max-w-2xl mx-auto">
+                <motion.div
+                    className="text-center max-w-2xl mx-auto"
+                    initial="hidden"
+                    whileInView="visible"
+                    viewport={viewportOnce}
+                    variants={fadeUp}
+                >
                     <span className="inline-block px-3 py-1 rounded-full bg-tolo-green-light border border-tolo-border text-xs font-semibold text-tolo-green mb-3">
                         Trusted Partners
                     </span>
@@ -286,7 +369,7 @@ function Partners({ partners }: { partners: Partner[] }) {
                     <p className="mt-3 text-tolo-text-muted">
                         Real stories from partners and businesses building with TOLO Finds every day.
                     </p>
-                </div>
+                </motion.div>
             </div>
 
             <div
@@ -335,14 +418,24 @@ function Partners({ partners }: { partners: Partner[] }) {
     );
 }
 
-/* ---------------- LATEST BLOGS ---------------- */
+/* ══════════════════════════════════════════════════════════════
+   LATEST BLOGS
+   ══════════════════════════════════════════════════════════════ */
 function LatestBlogs({ blogs }: { blogs: BlogItem[] }) {
+    const reduce = useReducedMotion();
+
     if (blogs.length === 0) return null;
 
     return (
         <section className="py-16 lg:py-20 bg-tolo-green-light">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-                <div className="flex items-end justify-between mb-10 flex-wrap gap-4">
+                <motion.div
+                    className="flex items-end justify-between mb-10 flex-wrap gap-4"
+                    initial={reduce ? false : 'hidden'}
+                    whileInView={reduce ? undefined : 'visible'}
+                    viewport={viewportOnce}
+                    variants={fadeUp}
+                >
                     <div>
                         <span className="inline-block px-3 py-1 rounded-full bg-tolo-surface border border-tolo-border text-xs font-semibold text-tolo-green mb-3">
                             From the Blog
@@ -360,13 +453,24 @@ function LatestBlogs({ blogs }: { blogs: BlogItem[] }) {
                     >
                         View all articles →
                     </Link>
-                </div>
+                </motion.div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                <motion.div
+                    className="grid grid-cols-1 md:grid-cols-3 gap-6"
+                    initial={reduce ? false : 'hidden'}
+                    whileInView={reduce ? undefined : 'visible'}
+                    viewport={viewportOnce}
+                    variants={staggerContainer}
+                >
                     {blogs.map((post) => (
-                        <article
+                        <motion.article
                             key={post.id}
-                            className="group bg-tolo-surface border border-tolo-border rounded-2xl overflow-hidden hover:border-tolo-green hover:shadow-lg hover:-translate-y-1 transition-all flex flex-col"
+                            variants={fadeUp}
+                            whileHover={{
+                                y: -8,
+                                transition: { duration: 0.25 },
+                            }}
+                            className="group bg-tolo-surface border border-tolo-border rounded-2xl overflow-hidden hover:border-tolo-green hover:shadow-lg transition-all flex flex-col"
                         >
                             <Link href={`/blog/${post.slug}`} className="block">
                                 <div className="aspect-[16/10] overflow-hidden bg-tolo-bg-soft">
@@ -423,40 +527,77 @@ function LatestBlogs({ blogs }: { blogs: BlogItem[] }) {
                                     Read more →
                                 </Link>
                             </div>
-                        </article>
+                        </motion.article>
                     ))}
-                </div>
+                </motion.div>
             </div>
         </section>
     );
 }
 
-/* ---------------- FINAL CTA ---------------- */
+/* ══════════════════════════════════════════════════════════════
+   FINAL CTA
+   ══════════════════════════════════════════════════════════════ */
 function CTASection() {
+    const reduce = useReducedMotion();
+
     return (
-        <section className="py-16 lg:py-20 bg-tolo-green">
-            <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
-                <h2 className="text-3xl sm:text-4xl font-extrabold text-white">
+        <section className="relative overflow-hidden py-16 lg:py-20 bg-tolo-green">
+            {!reduce && (
+                <>
+                    <motion.div
+                        className="absolute -top-32 -left-32 w-96 h-96 rounded-full bg-white/10 blur-3xl"
+                        animate={{ x: [0, 40, 0], y: [0, 20, 0] }}
+                        transition={{ duration: 12, repeat: Infinity, ease: 'easeInOut' }}
+                        aria-hidden
+                    />
+                    <motion.div
+                        className="absolute -bottom-32 -right-32 w-96 h-96 rounded-full bg-tolo-yellow/20 blur-3xl"
+                        animate={{ x: [0, -40, 0], y: [0, -20, 0] }}
+                        transition={{ duration: 14, repeat: Infinity, ease: 'easeInOut' }}
+                        aria-hidden
+                    />
+                </>
+            )}
+
+            <motion.div
+                className="relative max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center"
+                initial={reduce ? false : 'hidden'}
+                whileInView={reduce ? undefined : 'visible'}
+                viewport={viewportOnce}
+                variants={staggerContainer}
+            >
+                <motion.h2
+                    variants={fadeUp}
+                    className="text-3xl sm:text-4xl font-extrabold text-white"
+                >
                     Ready to get things done?
-                </h2>
-                <p className="mt-4 text-white/85">
+                </motion.h2>
+                <motion.p variants={fadeUp} className="mt-4 text-white/85">
                     Join thousands of customers and providers building trust across Ethiopia.
-                </p>
-                <div className="mt-8 flex flex-col sm:flex-row gap-3 justify-center">
-                    <Link
-                        href="/services"
-                        className="bg-white text-tolo-green hover:bg-tolo-yellow hover:text-white font-semibold px-6 py-3 rounded-xl transition"
-                    >
-                        Find a Service
-                    </Link>
-                    <Link
-                        href="/providers/register"
-                        className="border-2 border-white text-white hover:bg-white hover:text-tolo-green font-semibold px-6 py-3 rounded-xl transition"
-                    >
-                        Become a Provider
-                    </Link>
-                </div>
-            </div>
+                </motion.p>
+                <motion.div
+                    variants={fadeUp}
+                    className="mt-8 flex flex-col sm:flex-row gap-3 justify-center"
+                >
+                    <motion.div whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.96 }}>
+                        <Link
+                            href="/services"
+                            className="block bg-white text-tolo-green hover:bg-tolo-yellow hover:text-white font-semibold px-6 py-3 rounded-xl transition"
+                        >
+                            Find a Service
+                        </Link>
+                    </motion.div>
+                    <motion.div whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.96 }}>
+                        <Link
+                            href="/providers/register"
+                            className="block border-2 border-white text-white hover:bg-white hover:text-tolo-green font-semibold px-6 py-3 rounded-xl transition"
+                        >
+                            Become a Provider
+                        </Link>
+                    </motion.div>
+                </motion.div>
+            </motion.div>
         </section>
     );
 }

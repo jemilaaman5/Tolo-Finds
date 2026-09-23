@@ -144,7 +144,7 @@ return [
     */
 
     'features' => [
-            Features::resetPasswords(),   // ← must be present
+        
         Features::registration(),
         Features::resetPasswords(),
         Features::emailVerification(),

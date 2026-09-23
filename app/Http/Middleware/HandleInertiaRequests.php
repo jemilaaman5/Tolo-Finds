@@ -48,6 +48,7 @@ class HandleInertiaRequests extends Middleware
                 'site_key' => config('services.recaptcha.site_key'),
             ],
 
+            /* ─── Notifications for the bell dropdown ─── */
             'notifications' => fn () => $user
                 ? Notification::visibleTo($user)
                     ->latest()
@@ -58,7 +59,7 @@ class HandleInertiaRequests extends Middleware
                         'title'      => $n->title,
                         'message'    => $n->message,
                         'type'       => $n->type,
-                        'href'       => $n->href,
+                        'href'       => $n->safeHref(),
                         'created_at' => $n->created_at
                             ? $n->created_at->diffForHumans()
                             : null,
@@ -75,6 +76,7 @@ class HandleInertiaRequests extends Middleware
             'flash' => [
                 'success' => fn () => $request->session()->get('success'),
                 'error'   => fn () => $request->session()->get('error'),
+                'status'  => fn () => $request->session()->get('status'),
             ],
         ]);
     }

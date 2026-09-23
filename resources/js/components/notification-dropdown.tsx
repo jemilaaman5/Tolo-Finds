@@ -1,4 +1,3 @@
-import { Icon } from '@/components/icon';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { Link, router, usePage } from '@inertiajs/react';
@@ -50,14 +49,12 @@ export function NotificationDropdown() {
 
     const page = usePage<PageProps>().props;
 
-    // ✅ Safely normalize to an array of valid notification objects
     const rawNotifications = Array.isArray(page.notifications)
         ? page.notifications
         : page.notifications && typeof page.notifications === 'object'
           ? Object.values(page.notifications)
           : [];
 
-    // ✅ Filter out null/undefined/invalid entries
     const notifications: Notification[] = rawNotifications.filter(
         (n): n is Notification =>
             n !== null &&
@@ -124,7 +121,7 @@ export function NotificationDropdown() {
                                 onClick={markAllRead}
                                 className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
                             >
-                                <Icon iconNode={CheckCheck} className="h-3.5 w-3.5" />
+                                <CheckCheck className="h-3.5 w-3.5" />
                                 Mark all read
                             </button>
                         )}
@@ -137,7 +134,6 @@ export function NotificationDropdown() {
                             </div>
                         ) : (
                             notifications.map((n) => {
-                                // ✅ Defensive: fall back to 'info' if type is invalid
                                 const type: NotificationType =
                                     n.type && iconByType[n.type] ? n.type : 'info';
                                 const TypeIcon = iconByType[type];
@@ -178,6 +174,9 @@ export function NotificationDropdown() {
                                     </div>
                                 );
 
+                                // Any href becomes a link — if the target is
+                                // gone, the server returns 404 and the global
+                                // exception handler shows the branded page.
                                 return n.href ? (
                                     <Link
                                         key={n.id}

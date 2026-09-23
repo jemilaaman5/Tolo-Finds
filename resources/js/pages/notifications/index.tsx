@@ -127,7 +127,6 @@ export default function NotificationsIndex({ notifications, filter, unreadCount 
             <Head title="Notifications" />
 
             <div className="w-full space-y-6 p-4 md:p-6">
-                {/* Header */}
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div>
                         <h1 className="text-2xl font-semibold">Notifications</h1>
@@ -142,7 +141,6 @@ export default function NotificationsIndex({ notifications, filter, unreadCount 
                     )}
                 </div>
 
-                {/* Filter Tabs */}
                 <div className="flex gap-1 border-b">
                     {(['all', 'unread', 'read'] as const).map((f) => (
                         <button
@@ -165,7 +163,6 @@ export default function NotificationsIndex({ notifications, filter, unreadCount 
                     ))}
                 </div>
 
-                {/* Notifications List */}
                 {notifications.data.length === 0 ? (
                     <div className="rounded-lg border border-dashed py-16 text-center">
                         <p className="text-muted-foreground">{emptyMessage}</p>
@@ -174,6 +171,7 @@ export default function NotificationsIndex({ notifications, filter, unreadCount 
                     <div className="space-y-2">
                         {notifications.data.map((n) => {
                             const TypeIcon = iconByType[n.type] ?? Info;
+
                             return (
                                 <div
                                     key={n.id}
@@ -241,24 +239,34 @@ export default function NotificationsIndex({ notifications, filter, unreadCount 
                     </div>
                 )}
 
-                {/* Pagination */}
                 {notifications.last_page > 1 && (
                     <div className="flex flex-wrap justify-center gap-1">
-                        {notifications.links.map((link, i) => (
-                            <Link
-                                key={i}
-                                href={link.url ?? '#'}
-                                preserveScroll
-                                className={cn(
-                                    'rounded-md border px-3 py-1.5 text-sm',
-                                    link.active
-                                        ? 'border-primary bg-primary text-primary-foreground'
-                                        : 'hover:bg-accent',
-                                    !link.url && 'pointer-events-none opacity-50',
-                                )}
-                                dangerouslySetInnerHTML={{ __html: link.label }}
-                            />
-                        ))}
+                        {notifications.links.map((link, i) => {
+                            if (!link.url) {
+                                return (
+                                    <span
+                                        key={i}
+                                        className="rounded-md border px-3 py-1.5 text-sm pointer-events-none opacity-50"
+                                        dangerouslySetInnerHTML={{ __html: link.label }}
+                                    />
+                                );
+                            }
+
+                            return (
+                                <Link
+                                    key={i}
+                                    href={link.url}
+                                    preserveScroll
+                                    className={cn(
+                                        'rounded-md border px-3 py-1.5 text-sm',
+                                        link.active
+                                            ? 'border-primary bg-primary text-primary-foreground'
+                                            : 'hover:bg-accent',
+                                    )}
+                                    dangerouslySetInnerHTML={{ __html: link.label }}
+                                />
+                            );
+                        })}
                     </div>
                 )}
             </div>
