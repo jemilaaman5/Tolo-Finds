@@ -5,67 +5,56 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Str;
 
 class Blog extends Model
 {
-    use HasFactory, SoftDeletes;
+    use HasFactory;
+
 
     protected $fillable = [
-        'blog_category_id',
-        'author_id',
+        'user_id',
+        'author_role',
         'title',
-        'slug',
-        'excerpt',
+        'category',
+        'cover_path',
+        'gallery_paths',
+        'short_description',
         'content',
-        'featured_image',
         'tags',
-        'read_time',
-        'views',
-        'is_featured',
+        'visibility',
         'allow_comments',
-        'published_at',
+        'allow_likes',
+        'allow_sharing',
         'status',
+        'rejection_reason',
+        'published_at',
+        'view_count',
+        'like_count',
+        'comment_count',
+        'share_count',
+        'save_count',
     ];
 
     protected $casts = [
+        'gallery_paths'  => 'array',
         'tags'           => 'array',
-        'read_time'      => 'integer',
-        'views'          => 'integer',
-        'is_featured'    => 'boolean',
         'allow_comments' => 'boolean',
+        'allow_likes'    => 'boolean',
+        'allow_sharing'  => 'boolean',
         'published_at'   => 'datetime',
+        'view_count'     => 'integer',
+        'like_count'     => 'integer',
+        'comment_count'  => 'integer',
+        'share_count'    => 'integer',
+        'save_count'     => 'integer',
     ];
-
-    protected static function booted(): void
-    {
-        static::creating(function (self $model) {
-            if (empty($model->slug)) {
-                $model->slug = Str::slug($model->title);
-            }
-            if (empty($model->excerpt) && ! empty($model->content)) {
-                $model->excerpt = Str::limit(strip_tags($model->content), 480);
-            }
-        });
-
-        static::updating(function (self $model) {
-            if ($model->isDirty('title')) {
-                $model->slug = Str::slug($model->title);
-            }
-        });
-    }
 
     /* ---------------- Relationships ---------------- */
 
-    public function category(): BelongsTo
-    {
-        return $this->belongsTo(BlogCategory::class, 'blog_category_id');
-    }
-
     public function author(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'author_id');
+        return $this->belongsTo(User::class, 'user_id');
     }
 
     /* ---------------- Scopes ---------------- */
@@ -77,74 +66,141 @@ class Blog extends Model
                      ->where('published_at', '<=', now());
     }
 
-    public function scopeFeatured($query)
+    public function scopeForCategorySlug($query, string $slug)
     {
-        return $query->where('is_featured', true);
+        return $query->whereRaw(
+            "LOWER(REPLACE(TRIM(category), ' ', '-')) = ?",
+            [strtolower($slug)]
+        );
     }
 
     /* ---------------- Helpers ---------------- */
 
-    public function incrementViews(): void
+    public function coverUrl(): ?string
     {
-        $this->increment('views');
-    }
-
-    public function featuredImageUrl(): ?string
-    {
-        if (! $this->featured_image) {
+        if (! $this->cover_path) {
             return null;
         }
 
-        return str_starts_with($this->featured_image, 'http')
-            ? $this->featured_image
-            : asset('storage/' . $this->featured_image);
+        return str_starts_with($this->cover_path, 'http')
+            ? $this->cover_path
+            : asset('storage/' . $this->cover_path);
     }
 
-    /**
-     * Shape for public/front-facing pages.
-     */
+    public function galleryUrls(): array
+    {
+        return array_map(
+            fn ($p) => str_starts_with($p, 'http') ? $p : asset('storage/' . $p),
+            $this->gallery_paths ?? []
+        );
+    }
+
+    public function slug(): string
+    {
+        return Str::slug($this->title) . '-' . $this->id;
+    }
+
+    public function categorySlug(): string
+    {
+        return Str::slug((string) $this->category);
+    }
+
+    protected function estimateReadTime(): int
+    {
+        $words = str_word_count(strip_tags((string) $this->content));
+        return max(1, (int) ceil($words / 200));
+    }
+
+    /* ---------------- Frontend shapes ---------------- */
+
     public function toFrontendArray(): array
     {
         return [
             'id'             => $this->id,
-            'slug'           => $this->slug,
+            'slug'           => $this->slug(),
             'title'          => $this->title,
-            'excerpt'        => $this->excerpt ?? '',
-            'featured_image' => $this->featuredImageUrl(),
+            'excerpt'        => $this->short_description ?? '',
+            'featured_image' => $this->coverUrl(),
             'date'           => $this->published_at?->toDateString(),
-            'read_time'      => (int) $this->read_time,
-            'category'       => $this->category?->name,
-            'category_slug'  => $this->category?->slug,
-            'views'          => (int) $this->views,
-            'is_featured'    => (bool) $this->is_featured,
+            'read_time'      => $this->estimateReadTime(),
+            'category'       => $this->category,
+            'category_slug'  => $this->categorySlug(),
+            'views'          => (int) $this->view_count,
+            'is_featured'    => false,
+            'author' => $this->author
+    ? ['id' => $this->author->id, 'name' => $this->author->display_name]
+    : null,
+        ];
+    }
+
+    public function toDetailArray(): array
+    {
+        return [
+            'id'             => $this->id,
+            'slug'           => $this->slug(),
+            'title'          => $this->title,
+            'excerpt'        => $this->short_description ?? '',
+            'content'        => $this->content ?? '',
+            'featured_image' => $this->coverUrl(),
+            'gallery'        => $this->galleryUrls(),
+            'date'           => $this->published_at?->toDateString(),
+            'read_time'      => $this->estimateReadTime(),
+            'views'          => (int) $this->view_count,
+            'likes'          => (int) $this->like_count,
+            'comments'       => (int) $this->comment_count,
+            'category'       => $this->category,
+            'category_slug'  => $this->categorySlug(),
+            'tags'           => $this->tags ?? [],
+            'author'         => $this->author
+                ? ['id' => $this->author->id, 'name' => $this->author->name]
+                : null,
+            'allow_comments' => (bool) $this->allow_comments,
+            'allow_likes'    => (bool) $this->allow_likes,
+            'allow_sharing'  => (bool) $this->allow_sharing,
         ];
     }
 
     /**
-     * Shape for admin management pages.
-     */
-    public function toAdminArray(): array
-    {
-        return [
-            'id'                 => $this->id,
-            'title'              => $this->title,
-            'slug'               => $this->slug,
-            'excerpt'            => $this->excerpt ?? '',
-            'content'            => $this->content ?? '',
-            'featured_image'     => $this->featured_image,
-            'featured_image_url' => $this->featuredImageUrl(),
-            'blog_category_id'   => $this->blog_category_id,
-            'category'           => $this->category?->only(['id', 'name']),
-            'author_id'          => $this->author_id,
-            'author'             => $this->author?->only(['id', 'name']),
-            'tags'               => $this->tags ?? [],
-            'read_time'          => (int) $this->read_time,
-            'views'              => (int) $this->views,
-            'is_featured'        => (bool) $this->is_featured,
-            'allow_comments'     => (bool) $this->allow_comments,
-            'status'             => $this->status,
-            'published_at'       => $this->published_at?->toIso8601String(),
-            'created_at'         => $this->created_at?->toIso8601String(),
-        ];
-    }
+ * Admin / BlogManagement payload.
+ * Only uses columns that actually exist on the blogs table.
+ */
+public function toAdminArray(): array
+{
+    return [
+        'id'               => (int) $this->id,
+        'title'            => $this->title,
+        'slug'             => $this->slug(),
+        'category'         => $this->category,
+        'category_slug'    => $this->categorySlug(),
+        'short_description'=> $this->short_description,
+        'excerpt'          => $this->short_description,   // alias for old UI
+        'content'          => $this->content,
+        'cover_url'        => $this->coverUrl(),
+        'featured_image'   => $this->coverUrl(),          // alias for old UI
+        'gallery_urls'     => $this->galleryUrls(),
+        'video_url'        => null,
+        'tags'             => $this->tags ?? [],
+        'visibility'       => $this->visibility,
+        'author_id'        => (int) $this->user_id,
+        'author_name'      => $this->author?->display_name,
+        'author_role'      => $this->author_role,
+        'allow_comments'   => (bool) $this->allow_comments,
+        'allow_likes'      => (bool) $this->allow_likes,
+        'allow_sharing'    => (bool) $this->allow_sharing,
+        'status'           => $this->status,
+        'rejection_reason' => $this->rejection_reason,
+        'published_at'     => $this->published_at?->toIso8601String(),
+        'date'             => $this->published_at?->toDateString(),
+        'read_time'        => $this->estimateReadTime(),
+        'view_count'       => (int) $this->view_count,
+        'views'            => (int) $this->view_count,
+        'like_count'       => (int) $this->like_count,
+        'comment_count'    => (int) $this->comment_count,
+        'share_count'      => (int) $this->share_count,
+        'save_count'       => (int) $this->save_count,
+        'is_featured'      => false,
+        'created_at'       => $this->created_at?->toIso8601String(),
+        'updated_at'       => $this->updated_at?->toIso8601String(),
+    ];
+}
 }

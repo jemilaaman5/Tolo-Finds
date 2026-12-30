@@ -10,6 +10,80 @@ export interface Auth {
 }
 
 /* ─────────────────────────────────────────────
+ * Advertisement
+ * ───────────────────────────────────────────── */
+
+/* ══════════════════════════════════════════════════════════════
+   Advertisement
+   ══════════════════════════════════════════════════════════════ */
+export interface AdvertisementData {
+    id: number;
+
+    // Optional — backend may not always include these
+    user_id?: number;
+    advertiser_role?: string;
+    ad_type?: string;
+    title?: string | null;
+    category?: string | null;
+    description?: string | null;
+
+    // Media
+    cover_url?: string | null;
+    gallery_urls?: string[];
+    video_url?: string | null;
+    youtube_id?: string | null;
+
+    // Pricing
+    price_type?: string | null;
+    price?: number | null;
+    price_label?: string | null;
+
+    // Contact
+    contact_person?: string | null;
+    phone?: string | null;
+    whatsapp?: string | null;
+    email?: string | null;
+
+    // Location
+    region?: string | null;
+    city?: string | null;
+    sub_city?: string | null;
+    address?: string | null;
+    latitude?: number | null;
+    longitude?: number | null;
+    location_label?: string | null;
+
+    // Meta
+    duration_days?: number;
+    visibility?: string;
+    tags?: string[];
+    boost_tier?: string | null;
+    action_buttons?: string[];
+    booking_url?: string | null;
+    status?: string;
+
+    // Dates
+    starts_at?: string | null;
+    ends_at?: string | null;
+    created_at?: string | null;
+    updated_at?: string | null;
+
+    // Counters
+    view_count?: number;
+    save_count?: number;
+    like_count?: number;
+    comment_count?: number;
+
+    // Viewer flags
+    is_saved?: boolean;
+    is_liked?: boolean;
+    is_featured?: boolean;
+    advertiser_name?: string | null;
+
+    // Safety net
+    [key: string]: unknown;
+}
+/* ─────────────────────────────────────────────
  * Navigation
  * ───────────────────────────────────────────── */
 
@@ -48,20 +122,41 @@ export interface ServiceCategory {
 /* ─────────────────────────────────────────────
  * Services
  * ───────────────────────────────────────────── */
+/* ─────────────────────────────────────────────
+ * Service (provider_custom_services table)
+ * ───────────────────────────────────────────── */
 
 export interface Service {
     id: number;
     slug: string;
     title: string;
+    name: string;
+    emoji: string | null;
     description: string;
-    featured_image: string | null;   // 👈 full URL, matches toFrontendArray()
-    price: number | null;
+    price: number;
+    price_etb: number;
     price_type: 'fixed' | 'hourly' | 'quote' | 'monthly';
-    features: string[];
-    technologies: string[];
+    category_id: string | null;
+    category_slug: string | null;
+    subcategory_id: string | null;
+    provider_id: number;
     is_featured: boolean;
+    is_active: boolean;
 }
+/* ─────────────────────────────────────────────
+ * Service Categories (dynamic from DB)
+ * ───────────────────────────────────────────── */
 
+export interface ServiceCategory {
+    id: number;
+    parent_id: number | null;
+    name: string;
+    slug: string;
+    icon: string | null;      // FontAwesome class, e.g. "fas fa-concierge-bell"
+    emoji: string | null;     // Short string like "🧹"
+    description: string;
+    sort_order: number;
+}
 /* ─────────────────────────────────────────────
  * Partner
  * ───────────────────────────────────────────── */

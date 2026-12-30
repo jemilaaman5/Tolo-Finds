@@ -185,7 +185,7 @@ export default function HowItWorks() {
             n="4"
             icon={<ShieldCheck className="w-6 h-6" />}
             title="Get Verified"
-            desc="Our team reviews within 48 hours. Once approved, you appear in search results."
+            desc="Keep only if the team can meet it; otherwise: Our team reviews your documents and notifies you once approved."
           />
         </div>
 
@@ -219,7 +219,7 @@ export default function HowItWorks() {
           <BenefitItem
             icon={<Wallet className="w-5 h-5" />}
             title="Secure Payouts"
-            desc="Get paid reliably via bank transfer."
+            desc="Get paid through our in-app payment gateway (Telebirr, CBE Birr) and track every payment."
           />
         </div>
 
@@ -263,7 +263,7 @@ export default function HowItWorks() {
             <DocItem
               icon={<Wallet className="w-5 h-5" />}
               title="Bank / Payout Details"
-              hint="Where you want to receive payments"
+              hint="Your Telebirr, CBE Birr or bank account for receiving payments"
             />
             <DocItem
               icon={<Users className="w-5 h-5" />}

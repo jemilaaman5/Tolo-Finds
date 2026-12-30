@@ -5,147 +5,120 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Str;
-use Illuminate\Database\Eloquent\Relations\HasMany;
-
-/* Inside the class, next to category(): */
-
 
 class Service extends Model
 {
-    use HasFactory, SoftDeletes;
+    use HasFactory;
+
+    // ❌ No SoftDeletes — table has no deleted_at
+
+    protected $table = 'provider_custom_services';
+
+    protected $primaryKey = 'id';
 
     protected $fillable = [
-        'service_category_id',
-        'title',
-        'slug',
+        'custom_service_id',
+        'provider_user_id',
+        'category_id',
+        'subcategory_id',
+        'name',
+        'emoji',
         'description',
-        'featured_image',
-        'gallery',
-        'price',
-        'price_type',
-        'features',
-        'technologies',
-        'is_featured',
-        'sort_order',
-        'status',
+        'price_etb',
+        'is_active',
     ];
 
     protected $casts = [
-        'gallery'      => 'array',
-        'features'     => 'array',
-        'technologies' => 'array',
-        'price'        => 'decimal:2',
-        'is_featured'  => 'boolean',
-        'status'       => 'boolean',
-        'sort_order'   => 'integer',
+        'price_etb' => 'decimal:2',
+        'is_active' => 'boolean',
     ];
-
-    protected static function booted(): void
-    {
-        static::creating(function (self $model) {
-            if (empty($model->slug)) {
-                $model->slug = Str::slug($model->title);
-            }
-        });
-
-        static::updating(function (self $model) {
-            if ($model->isDirty('title')) {
-                $model->slug = Str::slug($model->title);
-            }
-        });
-    }
 
     /* ---------------- Relationships ---------------- */
 
-    public function providers(): HasMany
-{
-    return $this->hasMany(Provider::class);
-}
-
-public function activeProviders(): HasMany
-{
-    return $this->providers()->where('status', 'approved');
-}
+    public function provider(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'provider_user_id');
+    }
 
     public function category(): BelongsTo
     {
-        return $this->belongsTo(ServiceCategory::class, 'service_category_id');
+        return $this->belongsTo(ServiceCategory::class, 'category_id', 'slug');
+    }
+
+    public function subcategory(): BelongsTo
+    {
+        return $this->belongsTo(ServiceCategory::class, 'subcategory_id', 'slug');
     }
 
     /* ---------------- Scopes ---------------- */
 
     public function scopeActive($query)
     {
-        return $query->where('status', true);
-    }
-
-    public function scopeFeatured($query)
-    {
-        return $query->where('is_featured', true);
+        return $query->where('is_active', true);
     }
 
     public function scopeOrdered($query)
     {
-        return $query->orderBy('sort_order')->orderBy('title');
+        // No sort_order column — order by newest.
+        return $query->orderByDesc('created_at');
     }
 
     /* ---------------- Helpers ---------------- */
 
-    public function featuredImageUrl(): ?string
+    public function slug(): string
     {
-        if (! $this->featured_image) {
-            return null;
-        }
-
-        return str_starts_with($this->featured_image, 'http')
-            ? $this->featured_image
-            : asset('storage/' . $this->featured_image);
+        return $this->custom_service_id ?: (Str::slug($this->name) . '-' . $this->id);
     }
 
-    /**
-     * Shape for public/frontend pages.
-     */
+    public function imageUrl(): ?string
+    {
+        // No image column — return null. Add one to DB if you need it.
+        return null;
+    }
+
+    /* ---------------- Frontend shape ---------------- */
+
     public function toFrontendArray(): array
     {
         return [
-            'id'             => $this->id,
-            'slug'           => $this->slug,
-            'title'          => $this->title,
-            'description'    => $this->description ?? '',
-            'featured_image' => $this->featuredImageUrl(),
-            'price'          => $this->price !== null ? (float) $this->price : null,
-            'price_type'     => $this->price_type,
-            'features'       => $this->features ?? [],
-            'technologies'   => $this->technologies ?? [],
-            'is_featured'    => (bool) $this->is_featured,
+            'id'           => $this->id,
+            'slug'         => $this->slug(),
+            'title'        => $this->name,
+            'name'         => $this->name,
+            'emoji'        => $this->emoji,
+            'description'  => $this->description ?? '',
+            'price'        => (float) $this->price_etb,
+            'price_etb'    => (float) $this->price_etb,
+            'price_type'   => 'fixed',
+            'category_id'  => $this->category_id,
+            'category_slug'=> $this->category_id,
+            'subcategory_id' => $this->subcategory_id,
+            'provider_id'  => $this->provider_user_id,
+            'is_featured'  => false,
+            'is_active'    => (bool) $this->is_active,
         ];
     }
 
-    /**
-     * Shape for admin management pages.
-     */
+    /* ---------------- Admin shape ---------------- */
+
     public function toAdminArray(): array
     {
         return [
-            'id'                 => $this->id,
-            'title'              => $this->title,
-            'slug'               => $this->slug,
-            'description'        => $this->description ?? '',
-            'featured_image'     => $this->featured_image,
-            'featured_image_url' => $this->featuredImageUrl(),
-            'gallery'            => $this->gallery ?? [],
-            'service_category_id'=> $this->service_category_id,
-            'category'           => $this->category?->only(['id', 'name']),
-            'price'              => $this->price !== null ? (float) $this->price : null,
-            'price_type'         => $this->price_type,
-            'features'           => $this->features ?? [],
-            'technologies'       => $this->technologies ?? [],
-            'is_featured'        => (bool) $this->is_featured,
-            'sort_order'         => (int) $this->sort_order,
-            'status'             => (bool) $this->status,
-            'created_at'         => $this->created_at?->toIso8601String(),
+            'id'                => $this->id,
+            'custom_service_id' => $this->custom_service_id,
+            'provider_user_id'  => $this->provider_user_id,
+            'provider'          => $this->provider?->only(['id', 'name']),
+            'category_id'       => $this->category_id,
+            'category'          => $this->category?->only(['id', 'name', 'slug']),
+            'subcategory_id'    => $this->subcategory_id,
+            'subcategory'       => $this->subcategory?->only(['id', 'name', 'slug']),
+            'name'              => $this->name,
+            'emoji'             => $this->emoji,
+            'description'       => $this->description ?? '',
+            'price_etb'         => (float) $this->price_etb,
+            'is_active'         => (bool) $this->is_active,
+            'created_at'        => $this->created_at?->toIso8601String(),
         ];
     }
 }

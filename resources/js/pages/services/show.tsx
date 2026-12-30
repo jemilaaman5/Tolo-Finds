@@ -1,122 +1,126 @@
 import SiteLayout from '@/layouts/site-layout';
 import Section from '@/components/section';
-import ServiceCard from '@/components/service-card';
 import { Link } from '@inertiajs/react';
-import type { Service, ServiceCategory } from '@/types';
+import { MessageCircle } from 'lucide-react';
 
-interface Props {
-    category: ServiceCategory;
-    services: Service[];
+// Play Store URL for the TOLO Finds app.
+const PLAY_STORE_URL =
+    'https://play.google.com/store/apps/details?id=com.tolofinds.app&hl=en';
+
+// Basic category info used for the page header and breadcrumbs.
+interface CategoryInfo {
+    id: number;
+    name: string;
+    slug: string;
+    description: string | null;
+    image: string | null;
 }
 
-export default function ServiceShow({ category, services }: Props) {
+// Props injected into the ServiceShow page.
+// Note: `services` is intentionally kept in the type so existing
+// controllers/routes don't break, but it is no longer rendered.
+interface Props {
+    category: CategoryInfo;
+    services?: unknown[];
+}
+
+/**
+ * ServiceShow
+ * Displays a category hero with breadcrumbs and CTAs that redirect
+ * users to the TOLO Finds mobile app on the Play Store.
+ * Service listings are not shown here — all interaction happens in the app.
+ */
+export default function ServiceShow({ category }: Props) {
     return (
         <SiteLayout title={category.name}>
-            {/* ─── Category Hero with Background Image ─── */}
-            <section className="relative overflow-hidden">
-                {category.image ? (
-                    <div
-                        className="absolute inset-0 bg-cover bg-center bg-no-repeat"
-                        style={{ backgroundImage: `url('${category.image}')` }}
-                        aria-hidden="true"
-                    />
-                ) : (
-                    <div
-                        className="absolute inset-0 bg-gradient-to-br from-tolo-green-light to-tolo-surface"
-                        aria-hidden="true"
-                    />
-                )}
-
-                {/* Gradient overlay for readability */}
+            {/* ─── Category Hero ─── */}
+            <section className="relative overflow-hidden bg-tolo-green">
+                {/* Solid Tolo Green Gradient Background */}
                 <div
-                    className="absolute inset-0 bg-gradient-to-b from-black/60 via-black/50 to-tolo-bg"
+                    className="absolute inset-0 bg-gradient-to-br from-tolo-green-dark via-tolo-green to-tolo-green-light opacity-100"
                     aria-hidden="true"
                 />
 
-                {/* Content */}
+                {/* Subtle dark overlay to ensure text readability */}
+                <div
+                    className="absolute inset-0 bg-black/10"
+                    aria-hidden="true"
+                />
+
                 <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-20 lg:py-28">
+                    {/* Breadcrumb navigation */}
                     <nav className="flex items-center gap-2 text-sm text-white/80 mb-5 flex-wrap">
-                        <Link href="/" className="hover:text-white transition-colors">
-                            Home
-                        </Link>
+                        <Link href="/" className="hover:text-white transition-colors">Home</Link>
                         <span>/</span>
-                        <Link href="/services" className="hover:text-white transition-colors">
-                            Services
-                        </Link>
+                        <Link href="/services" className="hover:text-white transition-colors">Services</Link>
                         <span>/</span>
-                        <span className="text-white">{category.name}</span>
+                        <span className="text-white font-medium">{category.name}</span>
                     </nav>
 
-                    <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 backdrop-blur-sm border border-white/25 text-xs font-semibold text-white mb-5">
+                    {/* Category badge */}
+                    <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 backdrop-blur-sm border border-white/25 text-xs font-semibold text-white mb-5 shadow-sm">
                         Service Category
                     </span>
 
-                    <h1 className="text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-white leading-tight max-w-4xl">
+                    {/* Category title */}
+                    <h1 className="text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-white leading-tight max-w-4xl drop-shadow-md">
                         {category.name}
                     </h1>
 
-                    <p className="mt-5 text-lg text-white/90 max-w-2xl leading-relaxed">
-                        {category.description}
-                    </p>
+                    {/* Optional category description */}
+                    {category.description && (
+                        <p className="mt-5 text-lg text-white/90 max-w-2xl leading-relaxed drop-shadow-sm">
+                            {category.description}
+                        </p>
+                    )}
 
+                    {/* Hero CTAs — primary action redirects to the mobile app */}
                     <div className="mt-8 flex flex-wrap gap-3">
+                        <a
+                            href={PLAY_STORE_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-2 bg-white text-tolo-green hover:bg-tolo-yellow hover:text-white font-semibold px-6 py-3 rounded-xl transition shadow-lg"
+                        >
+                            <MessageCircle size={18} />
+                            Open in App
+                        </a>
+
                         <Link
                             href="/services"
-                            className="inline-block bg-white text-tolo-green hover:bg-tolo-yellow hover:text-white font-semibold px-6 py-3 rounded-xl transition shadow-lg"
+                            className="inline-block border-2 border-white/70 text-white hover:bg-white hover:text-tolo-green font-semibold px-6 py-3 rounded-xl transition"
                         >
                             Browse All Services
                         </Link>
-
-                        <a
-                            href="https://play.google.com/store/apps/details?id=com.tolofinds.app"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-block border-2 border-white/70 text-white hover:bg-white hover:text-tolo-green font-semibold px-6 py-3 rounded-xl transition"
-                        >
-                            Get Our Android App
-                        </a>
                     </div>
                 </div>
             </section>
 
-            {/* ─── Services Grid ─── */}
+            {/* ─── App Download Banner ─── */}
+            {/* Explains that booking and messaging happen inside the app,
+                with a single primary CTA to the Play Store. */}
             <Section>
-                <div className="flex items-end justify-between mb-8">
-                    <div>
-                        <h2 className="text-2xl sm:text-3xl font-extrabold text-tolo-text">
-                            Available Services
-                        </h2>
-                        <p className="mt-1 text-sm text-tolo-text-muted">
-                            {services.length} {services.length === 1 ? 'service' : 'services'} in {category.name}
-                        </p>
+                <div className="rounded-2xl bg-gradient-to-br from-tolo-green to-tolo-green-dark p-8 sm:p-12 text-center text-white shadow-lg">
+                    <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-white/15">
+                        <MessageCircle size={28} />
                     </div>
+                    <h2 className="text-2xl sm:text-3xl font-extrabold">
+                        Contact providers in the app
+                    </h2>
+                    <p className="mt-3 text-white/85 max-w-xl mx-auto">
+                        Messaging, booking, and secure payments happen inside the TOLO Finds
+                        app. Download it on the Play Store to get started.
+                    </p>
+                    <a
+                        href={PLAY_STORE_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-6 inline-flex items-center justify-center gap-2 rounded-xl bg-white px-6 py-3 font-semibold text-tolo-green transition hover:bg-tolo-yellow hover:text-white"
+                    >
+                        <MessageCircle size={18} />
+                        Get it on Play Store
+                    </a>
                 </div>
-
-                {services.length === 0 ? (
-                    <div className="text-center py-16 bg-tolo-bg-soft border border-tolo-border rounded-2xl">
-                        <div className="text-5xl mb-4">🔍</div>
-                        <h3 className="font-bold text-lg text-tolo-text">No services yet</h3>
-                        <p className="mt-2 text-sm text-tolo-text-muted">
-                            We're adding providers for this category. Check back soon.
-                        </p>
-                        <Link
-                            href="/services"
-                            className="inline-block mt-6 bg-tolo-green hover:bg-tolo-green-dark text-white font-semibold px-6 py-3 rounded-xl transition"
-                        >
-                            Browse Other Categories
-                        </Link>
-                    </div>
-                ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-                        {services.map((service) => (
-                            <ServiceCard
-                                key={service.id}
-                                service={service}
-                                categorySlug={category.slug}
-                            />
-                        ))}
-                    </div>
-                )}
             </Section>
         </SiteLayout>
     );

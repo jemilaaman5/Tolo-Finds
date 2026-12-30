@@ -1,393 +1,324 @@
+import React, { useState, useEffect, useRef } from 'react';
 import AppLayout from '@/layouts/app-layout';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Head, useForm } from '@inertiajs/react';
-import { FormEventHandler } from 'react';
-import Swal from 'sweetalert2';
-import { Building2, Send } from 'lucide-react';
+import { Head, router } from '@inertiajs/react';
+import { ArrowLeft, Wrench, Save, X, MapPin, Loader2, Navigation, CheckCircle2 } from 'lucide-react';
 
-interface Props {
-    services: { id: number; title: string }[];
+declare global {
+    interface Window {
+        L: any;
+    }
 }
 
-const textareaClass =
-    'flex min-h-[100px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2';
+interface ProviderService {
+    id: number;
+    name: string;
+    price_etb: number | null;
+    provider_user_id: number | null;
+}
 
-export default function ServiceRequestCreate({ services }: Props) {
-    const { data, setData, post, processing, errors } = useForm({
-        company_name: '',
-        contact_name: '',
-        contact_email: '',
-        contact_phone: '',
-        service_id: '' as number | '',
-        service_title: '',
-        description: '',
-        site_address: '',
-        city: '',
-        sub_city: '',
-        preferred_date: '',
-        preferred_time: '',
-        urgency: 'normal' as 'low' | 'normal' | 'high' | 'urgent',
-        headcount: '' as number | '',
-        estimated_hours: '' as number | '',
-        budget_min: '' as number | '',
-        budget_max: '' as number | '',
-        billing_cycle: 'one-time' as 'one-time' | 'weekly' | 'monthly' | 'quarterly' | 'annual',
-        special_requirements: '',
+interface Category {
+    id: number;
+    name: string;
+    emoji: string | null;
+    provider_services: ProviderService[];
+}
+
+interface Props {
+    client: { company_name: string; address_line: string | null; city: string | null };
+    categories: Category[];
+}
+
+export default function ServiceRequestCreate({ client, categories = [] }: Props) {
+    const [form, setForm] = useState({
+        category_id: '',
+        service_id: '' as number | string,
+        address: '',
+        notes: '',
+        preferred_at: '',
     });
+    
+    const [processing, setProcessing] = useState(false);
+    const [selectedServicePrice, setSelectedServicePrice] = useState<number | null>(null);
 
-    const submit: FormEventHandler = (e) => {
+    // Map Modal State
+    const [showMap, setShowMap] = useState(false);
+    const [locating, setLocating] = useState(false);
+    const [mapLoading, setMapLoading] = useState(false);
+    
+    const mapRef = useRef<HTMLDivElement>(null);
+    const mapInstanceRef = useRef<any>(null);
+    const markerRef = useRef<any>(null);
+
+    // Derived state
+    const selectedCategory = categories.find(c => c.id === Number(form.category_id));
+    const availableServices = selectedCategory?.provider_services || [];
+
+    const submit = (e: React.FormEvent) => {
         e.preventDefault();
-        post('/service-request', {
-            onError: (errs: Record<string, string>) => {
-                const first = Object.values(errs)[0];
-                Swal.fire({
-                    icon: 'error',
-                    title: 'Please check the form',
-                    text: first ?? 'Some fields need attention.',
-                });
-            },
+        if (!form.address) {
+            alert("Please select a location on the map first.");
+            return;
+        }
+        setProcessing(true);
+        router.post('/service-request', form, {
+            onFinish: () => setProcessing(false),
         });
     };
 
+    // When a service is selected, we just update the UI (price display)
+    // The backend will securely fetch the actual price and provider.
+    const handleServiceChange = (serviceId: number) => {
+        setForm({ ...form, service_id: serviceId });
+        const service = availableServices.find(s => s.id === serviceId);
+        setSelectedServicePrice(service?.price_etb || null);
+    };
+
+    // --- Map Logic ---
+    useEffect(() => {
+        if (!showMap) return;
+        if (!document.getElementById('leaflet-css')) {
+            const link = document.createElement('link');
+            link.id = 'leaflet-css';
+            link.rel = 'stylesheet';
+            link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+            document.head.appendChild(link);
+        }
+        if (!window.L) {
+            const script = document.createElement('script');
+            script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+            script.async = true;
+            script.onload = startLocationFlow;
+            document.body.appendChild(script);
+        } else {
+            startLocationFlow();
+        }
+    }, [showMap]);
+
+    const startLocationFlow = () => {
+        setMapLoading(true);
+        if (!navigator.geolocation) {
+            alert('Geolocation is not supported by your browser');
+            initMap(9.0300, 38.7400);
+            setMapLoading(false);
+            return;
+        }
+        navigator.geolocation.getCurrentPosition(
+            async (position) => {
+                const { latitude, longitude } = position.coords;
+                initMap(latitude, longitude);
+                await fetchAddress(latitude, longitude);
+                setMapLoading(false);
+            },
+            (error) => {
+                initMap(9.0300, 38.7400); // Fallback to Addis Ababa
+                setMapLoading(false);
+            },
+            { enableHighAccuracy: true, timeout: 10000 }
+        );
+    };
+
+    const initMap = (lat: number, lng: number) => {
+        if (!mapRef.current || !window.L) return;
+        
+        if (mapInstanceRef.current) {
+            mapInstanceRef.current.remove();
+        }
+
+        const map = window.L.map(mapRef.current).setView([lat, lng], 15);
+        mapInstanceRef.current = map;
+
+        window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '© OpenStreetMap contributors'
+        }).addTo(map);
+
+        const customIcon = window.L.icon({
+            iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-red.png',
+            shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/0.7.7/images/marker-shadow.png',
+            iconSize: [25, 41], iconAnchor: [12, 41], popupAnchor: [1, -34], shadowSize: [41, 41]
+        });
+
+        markerRef.current = window.L.marker([lat, lng], { icon: customIcon }).addTo(map);
+
+        map.on('click', async (e: any) => {
+            const { lat, lng } = e.latlng;
+            markerRef.current.setLatLng(e.latlng);
+            await fetchAddress(lat, lng);
+        });
+
+        setTimeout(() => map.invalidateSize(), 100);
+    };
+
+    const fetchAddress = async (lat: number, lng: number) => {
+        setLocating(true);
+        try {
+            const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`);
+            const data = await res.json();
+            if (data && data.display_name) {
+                setForm((prev) => ({ ...prev, address: data.display_name }));
+            } else {
+                setForm((prev) => ({ ...prev, address: `${lat.toFixed(5)}, ${lng.toFixed(5)}` }));
+            }
+        } catch (error) {
+            setForm((prev) => ({ ...prev, address: `${lat.toFixed(5)}, ${lng.toFixed(5)}` }));
+        } finally {
+            setLocating(false);
+        }
+    };
+
+    useEffect(() => {
+        if (!showMap && mapInstanceRef.current) {
+            mapInstanceRef.current.remove();
+            mapInstanceRef.current = null;
+            markerRef.current = null;
+        }
+    }, [showMap]);
+
     return (
-        <AppLayout
-            breadcrumbs={[
-                { title: 'Service Requests', href: '/service-request' },
-                { title: 'New Request', href: '/service-request/new' },
-            ]}
-        >
-            <Head title="Corporate Service Request" />
+        <AppLayout>
+            <Head title="New Service Request" />
+            
+            <div className="p-4 md:p-8 w-full max-w-5xl mx-auto">
+                <button onClick={() => router.get('/service-request')} className="text-sm text-gray-500 flex items-center mb-6 hover:text-gray-800 transition-colors">
+                    <ArrowLeft size={16} className="mr-1"/> Back to Requests
+                </button>
 
-            <div className="mx-auto max-w-3xl p-4 md:p-6">
-                <div className="mb-6 flex items-center gap-3">
-                    <div className="flex h-12 w-12 items-center justify-center rounded-full bg-primary/10">
-                        <Building2 className="h-6 w-6 text-primary" />
-                    </div>
-                    <div>
-                        <h1 className="text-2xl font-semibold">Corporate Service Request</h1>
-                        <p className="text-sm text-muted-foreground">
-                            Tell us what your organization needs. Our team will review and
-                            assign a verified provider.
-                        </p>
-                    </div>
-                </div>
+                <div className="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6 md:p-8">
+                    <h1 className="text-2xl md:text-3xl font-bold mb-8 text-gray-900 dark:text-gray-100 flex items-center gap-3">
+                        <Wrench size={28} className="text-blue-600" /> New Service Request
+                    </h1>
 
-                <form
-                    onSubmit={submit}
-                    className="space-y-6 rounded-2xl border border-border bg-card p-6"
-                >
-                    {/* Company Info */}
-                    <section>
-                        <h2 className="mb-3 text-sm font-bold uppercase tracking-wider text-muted-foreground">
-                            Company Information
-                        </h2>
-                        <div className="grid gap-4 sm:grid-cols-2">
+                    <form onSubmit={submit} className="space-y-6">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            
+                            {/* Category */}
                             <div>
-                                <Label>Company name *</Label>
-                                <Input
-                                    value={data.company_name}
-                                    onChange={(e) => setData('company_name', e.target.value)}
-                                />
-                                {errors.company_name && (
-                                    <p className="mt-1 text-xs text-red-500">
-                                        {errors.company_name}
-                                    </p>
-                                )}
-                            </div>
-                            <div>
-                                <Label>Contact person *</Label>
-                                <Input
-                                    value={data.contact_name}
-                                    onChange={(e) => setData('contact_name', e.target.value)}
-                                />
-                                {errors.contact_name && (
-                                    <p className="mt-1 text-xs text-red-500">
-                                        {errors.contact_name}
-                                    </p>
-                                )}
-                            </div>
-                            <div>
-                                <Label>Email *</Label>
-                                <Input
-                                    type="email"
-                                    value={data.contact_email}
-                                    onChange={(e) =>
-                                        setData('contact_email', e.target.value)
-                                    }
-                                />
-                                {errors.contact_email && (
-                                    <p className="mt-1 text-xs text-red-500">
-                                        {errors.contact_email}
-                                    </p>
-                                )}
-                            </div>
-                            <div>
-                                <Label>Phone *</Label>
-                                <Input
-                                    value={data.contact_phone}
-                                    onChange={(e) =>
-                                        setData('contact_phone', e.target.value)
-                                    }
-                                />
-                                {errors.contact_phone && (
-                                    <p className="mt-1 text-xs text-red-500">
-                                        {errors.contact_phone}
-                                    </p>
-                                )}
-                            </div>
-                        </div>
-                    </section>
-
-                    {/* Service */}
-                    <section>
-                        <h2 className="mb-3 text-sm font-bold uppercase tracking-wider text-muted-foreground">
-                            What do you need?
-                        </h2>
-                        <div className="space-y-4">
-                            <div>
-                                <Label>Pick a service (or describe below)</Label>
+                                <label className="block text-sm font-medium mb-1.5 text-gray-700 dark:text-gray-300">Category *</label>
                                 <select
-                                    value={data.service_id}
-                                    onChange={(e) =>
-                                        setData(
-                                            'service_id',
-                                            e.target.value ? Number(e.target.value) : '',
-                                        )
-                                    }
-                                    className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+                                    className="w-full px-4 py-2.5 border border-gray-300 rounded-lg dark:bg-gray-700 dark:border-gray-600 dark:text-white focus:ring-2 focus:ring-blue-500"
+                                    value={form.category_id}
+                                    onChange={e => {
+                                        setForm({ ...form, category_id: e.target.value, service_id: '' });
+                                        setSelectedServicePrice(null);
+                                    }}
+                                    required
                                 >
-                                    <option value="">— None / Other —</option>
-                                    {services.map((s) => (
-                                        <option key={s.id} value={s.id}>
-                                            {s.title}
-                                        </option>
+                                    <option value="">Select a category...</option>
+                                    {categories.map((cat) => (
+                                        <option key={cat.id} value={cat.id}>{cat.emoji} {cat.name}</option>
                                     ))}
                                 </select>
                             </div>
 
-                            {!data.service_id && (
-                                <div>
-                                    <Label>Service title</Label>
-                                    <Input
-                                        value={data.service_title}
-                                        onChange={(e) =>
-                                            setData('service_title', e.target.value)
-                                        }
-                                        placeholder="e.g. Office deep cleaning"
-                                    />
+                            {/* Service */}
+                            <div>
+                                <label className="block text-sm font-medium mb-1.5 text-gray-700 dark:text-gray-300">Service Needed *</label>
+                                {form.category_id ? (
+                                    <select
+                                        className="w-full px-4 py-2.5 border border-gray-300 rounded-lg dark:bg-gray-700 dark:border-gray-600 dark:text-white focus:ring-2 focus:ring-blue-500"
+                                        value={form.service_id}
+                                        onChange={e => handleServiceChange(Number(e.target.value))}
+                                        required
+                                    >
+                                        <option value="">Select a service...</option>
+                                        {availableServices.map((srv) => (
+                                            <option key={srv.id} value={srv.id}>
+                                                {srv.name} {srv.price_etb ? `(ETB ${srv.price_etb})` : ''}
+                                            </option>
+                                        ))}
+                                    </select>
+                                ) : (
+                                    <div className="w-full px-4 py-2.5 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg text-gray-400 text-sm">
+                                        Select a category first
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Estimated Price Display */}
+                            {selectedServicePrice !== null && (
+                                <div className="md:col-span-2 bg-blue-50 dark:bg-blue-900/20 text-blue-800 dark:text-blue-300 p-3 rounded-lg flex items-center gap-2 text-sm border border-blue-100 dark:border-blue-800">
+                                    <CheckCircle2 size={16} />
+                                    <span>Estimated base price for this service: <strong>ETB {selectedServicePrice}</strong> (Final cost may vary based on on-site assessment).</span>
                                 </div>
                             )}
 
-                            <div>
-                                <Label>Describe the job *</Label>
+                            <div className="md:col-span-2">
+                                <label className="block text-sm font-medium mb-1.5 text-gray-700 dark:text-gray-300">Preferred Date (Optional)</label>
+                                <input
+                                    type="datetime-local"
+                                    className="w-full px-4 py-2.5 border border-gray-300 rounded-lg dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                                    value={form.preferred_at}
+                                    onChange={e => setForm({ ...form, preferred_at: e.target.value })}
+                                />
+                            </div>
+
+                            <div className="md:col-span-2">
+                                <label className="block text-sm font-medium mb-1.5 text-gray-700 dark:text-gray-300">Location Address *</label>
+                                <div className="relative">
+                                    <input
+                                        type="text"
+                                        className="w-full px-4 py-2.5 border border-gray-300 rounded-lg bg-gray-50 dark:bg-gray-700 dark:border-gray-600 dark:text-gray-300 cursor-not-allowed pr-32"
+                                        value={form.address}
+                                        readOnly
+                                        placeholder="Click 'Pick on Map' to select your location..."
+                                        required
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowMap(true)}
+                                        className="absolute right-1 top-1 bottom-1 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-md font-medium text-sm flex items-center gap-1.5"
+                                    >
+                                        <MapPin size={16} /> Pick on Map
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div className="md:col-span-2">
+                                <label className="block text-sm font-medium mb-1.5 text-gray-700 dark:text-gray-300">Notes / Description</label>
                                 <textarea
-                                    rows={6}
-                                    value={data.description}
-                                    onChange={(e) =>
-                                        setData('description', e.target.value)
-                                    }
-                                    className={textareaClass}
-                                />
-                                {errors.description && (
-                                    <p className="mt-1 text-xs text-red-500">
-                                        {errors.description}
-                                    </p>
-                                )}
-                            </div>
-
-                            <div>
-                                <Label>Site address</Label>
-                                <Input
-                                    value={data.site_address}
-                                    onChange={(e) =>
-                                        setData('site_address', e.target.value)
-                                    }
-                                />
-                            </div>
-
-                            <div className="grid gap-4 sm:grid-cols-2">
-                                <div>
-                                    <Label>City</Label>
-                                    <Input
-                                        value={data.city}
-                                        onChange={(e) => setData('city', e.target.value)}
-                                    />
-                                </div>
-                                <div>
-                                    <Label>Sub-city</Label>
-                                    <Input
-                                        value={data.sub_city}
-                                        onChange={(e) =>
-                                            setData('sub_city', e.target.value)
-                                        }
-                                    />
-                                </div>
-                            </div>
-                        </div>
-                    </section>
-
-                    {/* Scheduling */}
-                    <section>
-                        <h2 className="mb-3 text-sm font-bold uppercase tracking-wider text-muted-foreground">
-                            When & how urgent
-                        </h2>
-                        <div className="grid gap-4 sm:grid-cols-3">
-                            <div>
-                                <Label>Preferred date</Label>
-                                <Input
-                                    type="date"
-                                    value={data.preferred_date}
-                                    onChange={(e) =>
-                                        setData('preferred_date', e.target.value)
-                                    }
-                                />
-                                {errors.preferred_date && (
-                                    <p className="mt-1 text-xs text-red-500">
-                                        {errors.preferred_date}
-                                    </p>
-                                )}
-                            </div>
-                            <div>
-                                <Label>Preferred time</Label>
-                                <Input
-                                    type="time"
-                                    value={data.preferred_time}
-                                    onChange={(e) =>
-                                        setData('preferred_time', e.target.value)
-                                    }
-                                />
-                            </div>
-                            <div>
-                                <Label>Urgency *</Label>
-                                <select
-                                    value={data.urgency}
-                                    onChange={(e) =>
-                                        setData('urgency', e.target.value as any)
-                                    }
-                                    className="w-full rounded-md border bg-background px-3 py-2 text-sm"
-                                >
-                                    <option value="low">Low</option>
-                                    <option value="normal">Normal</option>
-                                    <option value="high">High</option>
-                                    <option value="urgent">Urgent</option>
-                                </select>
-                            </div>
-                        </div>
-
-                        <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                            <div>
-                                <Label>Headcount needed</Label>
-                                <Input
-                                    type="number"
-                                    min={1}
-                                    value={data.headcount}
-                                    onChange={(e) =>
-                                        setData(
-                                            'headcount',
-                                            e.target.value ? Number(e.target.value) : '',
-                                        )
-                                    }
-                                />
-                            </div>
-                            <div>
-                                <Label>Estimated hours</Label>
-                                <Input
-                                    type="number"
-                                    min={1}
-                                    value={data.estimated_hours}
-                                    onChange={(e) =>
-                                        setData(
-                                            'estimated_hours',
-                                            e.target.value
-                                                ? Number(e.target.value)
-                                                : '',
-                                        )
-                                    }
+                                    className="w-full px-4 py-3 border border-gray-300 rounded-lg dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                                    rows={4}
+                                    value={form.notes}
+                                    onChange={e => setForm({ ...form, notes: e.target.value })}
+                                    placeholder="Provide more details..."
                                 />
                             </div>
                         </div>
-                    </section>
 
-                    {/* Budget */}
-                    <section>
-                        <h2 className="mb-3 text-sm font-bold uppercase tracking-wider text-muted-foreground">
-                            Budget
-                        </h2>
-                        <div className="grid gap-4 sm:grid-cols-3">
-                            <div>
-                                <Label>Budget min (ETB)</Label>
-                                <Input
-                                    type="number"
-                                    min={0}
-                                    value={data.budget_min}
-                                    onChange={(e) =>
-                                        setData(
-                                            'budget_min',
-                                            e.target.value ? Number(e.target.value) : '',
-                                        )
-                                    }
-                                />
-                            </div>
-                            <div>
-                                <Label>Budget max (ETB)</Label>
-                                <Input
-                                    type="number"
-                                    min={0}
-                                    value={data.budget_max}
-                                    onChange={(e) =>
-                                        setData(
-                                            'budget_max',
-                                            e.target.value ? Number(e.target.value) : '',
-                                        )
-                                    }
-                                />
-                                {errors.budget_max && (
-                                    <p className="mt-1 text-xs text-red-500">
-                                        {errors.budget_max}
-                                    </p>
-                                )}
-                            </div>
-                            <div>
-                                <Label>Billing cycle</Label>
-                                <select
-                                    value={data.billing_cycle}
-                                    onChange={(e) =>
-                                        setData('billing_cycle', e.target.value as any)
-                                    }
-                                    className="w-full rounded-md border bg-background px-3 py-2 text-sm"
-                                >
-                                    <option value="one-time">One-time</option>
-                                    <option value="weekly">Weekly</option>
-                                    <option value="monthly">Monthly</option>
-                                    <option value="quarterly">Quarterly</option>
-                                    <option value="annual">Annual</option>
-                                </select>
-                            </div>
+                        <div className="pt-6 mt-6 border-t border-gray-200 dark:border-gray-700 flex flex-col sm:flex-row gap-3">
+                            <button type="submit" disabled={processing || locating || !form.address || !form.service_id} className="w-full sm:w-auto bg-blue-600 text-white px-6 py-2.5 rounded-lg hover:bg-blue-700 font-medium disabled:opacity-50">
+                                <Save size={18} /> {processing ? 'Submitting...' : 'Submit Request'}
+                            </button>
+                            <button type="button" onClick={() => router.get('/service-request')} className="w-full sm:w-auto bg-gray-100 text-gray-700 px-6 py-2.5 rounded-lg hover:bg-gray-200 font-medium">
+                                <X size={18} /> Cancel
+                            </button>
                         </div>
-
-                        <div className="mt-4">
-                            <Label>Special requirements</Label>
-                            <textarea
-                                rows={3}
-                                value={data.special_requirements}
-                                onChange={(e) =>
-                                    setData('special_requirements', e.target.value)
-                                }
-                                className={textareaClass}
-                            />
-                        </div>
-                    </section>
-
-                    <div className="flex justify-end border-t border-border pt-4">
-                        <Button type="submit" disabled={processing}>
-                            <Send className="mr-2 h-4 w-4" />
-                            {processing ? 'Submitting…' : 'Submit request'}
-                        </Button>
-                    </div>
-                </form>
+                    </form>
+                </div>
             </div>
+
+            {/* Map Modal */}
+            {showMap && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+                     <div className="bg-white dark:bg-gray-800 rounded-xl shadow-2xl w-full max-w-4xl overflow-hidden flex flex-col h-[85vh]">
+                        <div className="p-4 border-b flex justify-between items-center bg-gray-50 dark:bg-gray-900">
+                            <h2 className="text-lg font-bold flex items-center gap-2"><MapPin className="text-blue-600" /> Pick Location</h2>
+                            <button onClick={() => setShowMap(false)} className="p-2"><X size={20} /></button>
+                        </div>
+                        <div className="flex-1 relative">
+                            <div ref={mapRef} className="absolute inset-0 z-0" />
+                            <div className="absolute top-4 left-1/2 -translate-x-1/2 z-[400] bg-white/90 px-4 py-2 rounded-full shadow text-sm font-medium flex items-center gap-2">
+                                {mapLoading ? <><Loader2 size={16} className="animate-spin" /> Locating...</> : <><Navigation size={16} /> Tap map to adjust</>}
+                            </div>
+                        </div>
+                        <div className="p-4 border-t bg-gray-50 dark:bg-gray-900 flex flex-col sm:flex-row justify-between items-center gap-4">
+                            <input type="text" readOnly value={form.address || 'No location selected'} className="w-full px-3 py-2 bg-white border rounded text-sm text-gray-700" />
+                            <button onClick={() => setShowMap(false)} disabled={mapLoading || locating || !form.address} className="w-full sm:w-auto bg-blue-600 text-white px-6 py-2 rounded-md font-medium disabled:opacity-50">
+                                Confirm Location
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </AppLayout>
     );
 }

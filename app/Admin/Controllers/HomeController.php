@@ -3,533 +3,789 @@
 namespace App\Admin\Controllers;
 
 use App\Http\Controllers\Controller;
-use OpenAdmin\Admin\Admin;
-use OpenAdmin\Admin\Widgets\Box;
 use OpenAdmin\Admin\Layout\Content;
 use OpenAdmin\Admin\Layout\Row;
+use OpenAdmin\Admin\Widgets\Box;
 
 use App\Models\User;
 use App\Models\Provider;
 use App\Models\CorporateClient;
 use App\Models\CorporateServiceRequest;
-use App\Models\ContactSubmission;
 use App\Models\Blog;
-use App\Models\Service;
-use Illuminate\Support\Facades\DB;
+
+use App\Models\Complaint;
+use App\Models\CustomerWallet;
+use App\Models\EmergencyIncident;
+use App\Models\OrderRating;
+use App\Models\ProviderWallet;
+use App\Models\ServiceOrder;
+use App\Models\SupportTicket;
+use App\Models\WalletTransaction;
+
+use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class HomeController extends Controller
 {
-    public function index(Content $content)
+    /* ─────────── Entry point ─────────── */
+
+    public function index(Content $content, Request $request)
     {
+        $period = $request->query('period', 'month');
+        $from   = $request->query('from');
+        $to     = $request->query('to');
+
+        [$start, $end] = $this->resolvePeriod($period, $from, $to);
+
         return $content
-            ->css_file(Admin::asset('open-admin/css/pages/dashboard.css'))
-            ->title('TOLO Finds — Executive Hub')
-            ->description('High-level operational overview & system telemetry monitor.')
-            ->row($this->kpiRow())
-            ->row($this->analyticsAndRankingRow())
-            ->row($this->statusOverviewRow())
-            ->row($this->latestRequestsRow())
-            ->row($this->engagementRow())
-            ->row($this->systemRow());
+            ->title('TOLO Finds')
+            ->description('Platform performance & operations')
+            ->row($this->filterRow($period, $from, $to))
+            ->row($this->kpiRow($start, $end))
+            ->row($this->revenueRow($start, $end))
+            ->row($this->trendRow())
+            ->row($this->platformQueueRow())
+            ->row($this->feedRow())
+            ->row($this->completedJobsRow($start, $end));
     }
 
-    /* ═══════════════════════════════════════════════════════════════
-       ROW 1 — CLEAN METric CARDS (KPIs - No Actions / Unlinked)
-       ═══════════════════════════════════════════════════════════════ */
+    protected function resolvePeriod(string $period, ?string $from, ?string $to): array
+    {
+        $now = now();
+        return match ($period) {
+            'today' => [$now->copy()->startOfDay(), $now->copy()->endOfDay()],
+            'week'  => [$now->copy()->startOfWeek(), $now->copy()->endOfDay()],
+            'year'  => [$now->copy()->startOfYear(), $now->copy()->endOfDay()],
+            'custom' => [
+                $from ? Carbon::parse($from)->startOfDay() : $now->copy()->startOfMonth(),
+                $to ? Carbon::parse($to)->endOfDay() : $now->copy()->endOfDay(),
+            ],
+            default => [$now->copy()->startOfMonth(), $now->copy()->endOfDay()],
+        };
+    }
 
-    protected function kpiRow(): Row
+    /* ════════════════════════════════════════════════
+     |  FILTER BAR
+     * ════════════════════════════════════════════════ */
+
+    protected function filterRow(string $period, ?string $from, ?string $to): Row
+    {
+        $row = new Row();
+        $row->column(12, new Box('', $this->styles() . $this->filterBarHtml($period, $from, $to)));
+        return $row;
+    }
+
+    protected function filterBarHtml(string $period, ?string $from, ?string $to): string
+    {
+        // Route is: GET /admin → HomeController@index (name: admin.home)
+        $base = route('admin.home');
+
+        $presets = [
+            'today' => 'Today',
+            'week'  => 'This Week',
+            'month' => 'This Month',
+            'year'  => 'This Year',
+        ];
+
+        $pills = '';
+        foreach ($presets as $key => $label) {
+            $active = $period === $key;
+            $pills .= '<a href="' . e($base . '?period=' . $key) . '" class="tf-pill' . ($active ? ' is-active' : '') . '">' . e($label) . '</a>';
+        }
+
+        $fromVal = e($from ?? now()->startOfMonth()->toDateString());
+        $toVal   = e($to ?? now()->toDateString());
+
+        return <<<HTML
+        <form method="get" action="{$base}" class="tf-filter">
+            {$pills}
+            <span class="tf-sep">·</span>
+            <label class="tf-date">
+                <input type="date" name="from" value="{$fromVal}" aria-label="From date">
+            </label>
+            <label class="tf-date">
+                <input type="date" name="to" value="{$toVal}" aria-label="To date">
+            </label>
+            <input type="hidden" name="period" value="custom">
+            <button type="submit" class="tf-btn">Custom</button>
+        </form>
+        HTML;
+    }
+
+    /* ════════════════════════════════════════════════
+     |  ROW 1 — KPI CARDS
+     * ════════════════════════════════════════════════ */
+
+    protected function kpiRow(Carbon $start, Carbon $end): Row
     {
         $row = new Row();
 
-        $totalUsers        = User::count();
-        $totalProviders    = Provider::count();
-        $approvedProviders = Provider::where('status', 'approved')->count();
-        $pendingProviders  = Provider::whereIn('status', ['pending', 'under_review'])->count();
+        $rate = $this->commissionRate();
 
-        $totalClients      = CorporateClient::count();
-        $approvedClients   = CorporateClient::where('status', 'approved')->count();
-        $pendingClients    = CorporateClient::whereIn('status', ['pending', 'under_review'])->count();
+        $completedQuery = ServiceOrder::query()
+            ->where('status', 'completed')
+            ->where('top_up_paid', true)
+            ->whereBetween('updated_at', [$start, $end]);
 
-        $totalRequests     = CorporateServiceRequest::count();
-        $openRequests      = CorporateServiceRequest::whereIn('status', ['submitted', 'in_review', 'approved'])->count();
+        $completedCount = (clone $completedQuery)->count();
+        $totalJobValue  = (float) (clone $completedQuery)->sum('price_etb');
+
+        $tolo = $this->sumCommissionCollected($start, $end);
+        if ($tolo <= 0 && $totalJobValue > 0) {
+            $tolo = round($totalJobValue * $rate, 2);
+        }
+
+        $providerEarnings = round(max(0, $totalJobValue - $tolo), 2);
+
+        $pendingJobs = ServiceOrder::query()
+            ->where('status', 'completed')
+            ->where('top_up_paid', false)
+            ->count();
+
+        $pendingCommission = round(
+            (float) ServiceOrder::query()
+                ->where('status', 'completed')
+                ->where('top_up_paid', false)
+                ->sum('price_etb') * $rate,
+            2
+        );
+
+        $paidOut = $this->sumProviderPayouts($start, $end);
+
+        $pendingWithdrawals = $this->safeCount(ProviderWallet::class, fn ($q) => $q->where('pending_withdrawal_etb', '>', 0));
 
         $row->column(3, $this->kpiCard(
-            'Total Users',
-            $totalUsers,
-            'users',
-            '#0f172a', 
-            'Registered accounts'
+            'Tolo Commission',
+            $tolo,
+            'From ' . number_format($completedCount) . ' completed jobs',
+            'coins',
+            '#059669'
         ));
 
         $row->column(3, $this->kpiCard(
-            'Service Providers',
-            $totalProviders,
-            'user-tie',
-            '#0f172a', 
-            sprintf('Active: %d · Pending: %d', $approvedProviders, $pendingProviders)
+            'Gross Job Value',
+            $totalJobValue,
+            'Provider share ' . $this->shortCurrency($providerEarnings),
+            'briefcase',
+            '#0ea5e9'
         ));
 
         $row->column(3, $this->kpiCard(
-            'Corporate Clients',
-            $totalClients,
-            'building',
-            '#0f172a', 
-            sprintf('Active: %d · Pending: %d', $approvedClients, $pendingClients)
+            'Pending Commission',
+            $pendingCommission,
+            number_format($pendingJobs) . ' jobs awaiting payment',
+            'hourglass-half',
+            '#f59e0b'
         ));
 
         $row->column(3, $this->kpiCard(
-            'Service Requests',
-            $totalRequests,
-            'clipboard-list',
-            '#0f172a', 
-            sprintf('Open Pipeline: %d', $openRequests)
+            'Paid to Providers',
+            $paidOut,
+            number_format($pendingWithdrawals) . ' pending withdrawals',
+            'money-bill-transfer',
+            '#6366f1'
         ));
 
         return $row;
     }
 
-    /* ═══════════════════════════════════════════════════════════════
-       ROW 2 — VISUAL ACTIVITY & TOP SERVICES
-       ═══════════════════════════════════════════════════════════════ */
+    /* ════════════════════════════════════════════════
+     |  ROW 2 — REVENUE + WALLET
+     * ════════════════════════════════════════════════ */
 
-    protected function analyticsAndRankingRow(): Row
+    protected function revenueRow(Carbon $start, Carbon $end): Row
     {
         $row = new Row();
 
-        $row->column(8, $this->weeklyActivityBox());
-        $row->column(4, $this->topServicesBox());
+        $rate = $this->commissionRate();
+
+        $totalJobValue = (float) ServiceOrder::query()
+            ->where('status', 'completed')->where('top_up_paid', true)
+            ->sum('price_etb');
+
+        $tolo = $this->sumCommissionCollected(null, null);
+        if ($tolo <= 0 && $totalJobValue > 0) {
+            $tolo = round($totalJobValue * $rate, 2);
+        }
+        $providerEarnings = round(max(0, $totalJobValue - $tolo), 2);
+
+        $refunds = Schema::hasTable('wallet_transactions')
+            ? (float) WalletTransaction::query()->where('type', 'refund')->sum(DB::raw('ABS(amount_etb)'))
+            : 0.0;
+
+        $pendingCommission = round(
+            (float) ServiceOrder::query()
+                ->where('status', 'completed')->where('top_up_paid', false)
+                ->sum('price_etb') * $rate,
+            2
+        );
+
+        $pendingPayouts = Schema::hasTable('provider_wallets')
+            ? (float) ProviderWallet::query()->sum('pending_withdrawal_etb')
+            : 0.0;
+
+        $breakdown = [
+            ['Gross job value',    $this->currency($totalJobValue)],
+            ['Tolo commission',    $this->currency($tolo)],
+            ['Provider earnings',  $this->currency($providerEarnings)],
+            ['Refunds issued',     '− ' . $this->currency($refunds)],
+            ['Net Tolo revenue',   $this->currency(round($tolo - $refunds, 2))],
+            ['Pending commission', $this->currency($pendingCommission)],
+            ['Pending payouts',    $this->currency($pendingPayouts)],
+            ['Cancelled jobs',     number_format($this->safeCount(ServiceOrder::class, fn ($q) => $q->where('status', 'cancelled')))],
+        ];
+
+        $row->column(7, $this->listCard(
+            'Revenue Breakdown',
+            'All-time lifetime figures',
+            $breakdown,
+            ['Net Tolo revenue', 'Refunds issued']
+        ));
+
+        $wallet = [
+            ['Customer balances', $this->currency(Schema::hasTable('customer_wallets') ? (float) CustomerWallet::query()->sum('balance_etb') : 0)],
+            ['Provider balances', $this->currency(Schema::hasTable('provider_wallets') ? (float) ProviderWallet::query()->sum('balance_etb') : 0)],
+            ['Pending payouts',   $this->currency(Schema::hasTable('provider_wallets') ? (float) ProviderWallet::query()->sum('pending_withdrawal_etb') : 0)],
+        ];
+
+        $row->column(5, $this->listCard('Wallet Snapshot', 'Balances across the platform', $wallet, ['Pending payouts']));
 
         return $row;
     }
 
-    protected function weeklyActivityBox(): Box
-    {
-        $labels    = [];
-        $providers = [];
-        $clients   = [];
-        $requests  = [];
+    /* ════════════════════════════════════════════════
+     |  ROW 3 — 14-DAY TREND
+     * ════════════════════════════════════════════════ */
 
-        for ($i = 6; $i >= 0; $i--) {
+    protected function trendRow(): Row
+    {
+        $row = new Row();
+
+        $labels = $users = $providers = $requests = [];
+
+        for ($i = 13; $i >= 0; $i--) {
             $day = Carbon::today()->subDays($i);
-
-            $labels[]    = $day->format('D');
-            $providers[] = Provider::whereDate('created_at', $day)->count();
-            $clients[]   = CorporateClient::whereDate('created_at', $day)->count();
-            $requests[]  = CorporateServiceRequest::whereDate('created_at', $day)->count();
+            $labels[]    = $day->format('M j');
+            $users[]     = $this->safeCount(User::class, fn ($q) => $q->whereDate('created_at', $day));
+            $providers[] = $this->providerCount(fn ($q) => $q->whereDate('created_at', $day));
+            $requests[]  = $this->safeCount(CorporateServiceRequest::class, fn ($q) => $q->whereDate('created_at', $day));
         }
 
-        $max = max(1, max(array_merge($providers, $clients, $requests)));
-
-        $html  = '<div style="padding:16px;">';
-        $html .= '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;">';
-        $html .= '<span style="font-size:12px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:.8px;">7-Day Volume Trend</span>';
-        $html .= '<div style="display:flex;gap:14px;font-size:12px;color:#475569;">';
-        $html .= '<span style="display:flex;align-items:center;gap:5px;"><span style="width:8px;height:8px;background:#0ea5e9;border-radius:2px;"></span>Providers</span>';
-        $html .= '<span style="display:flex;align-items:center;gap:5px;"><span style="width:8px;height:8px;background:#6366f1;border-radius:2px;"></span>Clients</span>';
-        $html .= '<span style="display:flex;align-items:center;gap:5px;"><span style="width:8px;height:8px;background:#f59e0b;border-radius:2px;"></span>Requests</span>';
-        $html .= '</div></div>';
-
-        $html .= '<div style="display:flex;align-items:flex-end;justify-content:space-between;gap:12px;height:170px;padding:0 8px;">';
-
-        foreach ($labels as $idx => $label) {
-            $p = $providers[$idx];
-            $c = $clients[$idx];
-            $r = $requests[$idx];
-
-            $ph = (int) round(($p / $max) * 130);
-            $ch = (int) round(($c / $max) * 130);
-            $rh = (int) round(($r / $max) * 130);
-
-            $html .= '<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;">';
-            $html .= '<div style="display:flex;align-items:flex-end;gap:4px;height:130px;">';
-            $html .= '<div title="Providers: '.$p.'" style="width:10px;height:'.$ph.'px;min-height:3px;background:#0ea5e9;border-radius:3px 3px 0 0;"></div>';
-            $html .= '<div title="Clients: '.$c.'" style="width:10px;height:'.$ch.'px;min-height:3px;background:#6366f1;border-radius:3px 3px 0 0;"></div>';
-            $html .= '<div title="Requests: '.$r.'" style="width:10px;height:'.$rh.'px;min-height:3px;background:#f59e0b;border-radius:3px 3px 0 0;"></div>';
-            $html .= '</div>';
-            $html .= '<div style="font-size:11px;color:#64748b;font-weight:600;">'.$label.'</div>';
-            $html .= '</div>';
-        }
-
-        $html .= '</div></div>';
-
-        return new Box('Platform Influx Activity', $html);
-    }
-
-    protected function topServicesBox(): Box
-    {
-        try {
-            $rows = Service::query()
-                ->withCount('providers')
-                ->orderByDesc('providers_count')
-                ->limit(5)
-                ->get(['id', 'title']);
-        } catch (\Throwable $e) {
-            $rows = Service::query()->orderBy('title')->limit(5)->get(['id', 'title']);
-        }
-
-        $html = '<div style="padding:4px 0;"><ul style="list-style:none;padding:0 16px;margin:0;">';
-        foreach ($rows as $i => $s) {
-            $count = $s->providers_count ?? 0;
-            $html .= '<li style="display:flex;justify-content:space-between;align-items:center;padding:11px 0;border-bottom:1px solid #f1f5f9;font-size:13px;">';
-            $html .= '<span style="display:flex;align-items:center;gap:10px;overflow:hidden;">';
-            $html .= '<span style="display:inline-flex;width:22px;height:22px;align-items:center;justify-content:center;background:#f8fafc;color:#475569;border:1px solid #e2e8f0;border-radius:6px;font-size:11px;font-weight:700;flex-shrink:0;">'.($i + 1).'</span>';
-            $html .= '<span style="color:#1e293b;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'.e($s->title).'</span>';
-            $html .= '</span>';
-            $html .= '<span style="background:#f1f5f9;color:#334155;padding:2px 8px;border-radius:12px;font-weight:600;font-size:11px;flex-shrink:0;">'.$count.' pro\'s</span>';
-            $html .= '</li>';
-        }
-        $html .= '</ul></div>';
-
-        return new Box('Top Demanded Services', $html);
-    }
-
-    /* ═══════════════════════════════════════════════════════════════
-       ROW 3 — STATUS OVERVIEWS (Read-Only Queue Summaries)
-       ═══════════════════════════════════════════════════════════════ */
-
-    protected function statusOverviewRow(): Row
-    {
-        $row = new Row();
-
-        $row->column(6, $this->pendingProvidersSummaryBox());
-        $row->column(6, $this->pendingClientsSummaryBox());
-
-        return $row;
-    }
-
-    protected function pendingProvidersSummaryBox(): Box
-    {
-        $pending = Provider::query()
-            ->with('user:id,name,email')
-            ->whereIn('status', ['pending', 'under_review'])
-            ->latest()
-            ->limit(5)
-            ->get();
-
-        if ($pending->isEmpty()) {
-            return new Box('Recent Provider Registrations', '<div style="padding:30px;text-align:center;color:#64748b;font-size:13px;"><i class="fa fa-check-circle" style="color:#10b981;font-size:20px;display:block;margin-bottom:8px;"></i>All provider accounts are cleared.</div>');
-        }
-
-        $html  = '<div class="table-responsive"><table class="table" style="margin:0;font-size:13px;vertical-align:middle;">';
-        $html .= '<thead style="background:#f8fafc;color:#475569;"><tr>';
-        $html .= '<th style="padding:10px 14px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;">Provider Details</th>';
-        $html .= '<th style="padding:10px 14px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;">Specialty</th>';
-        $html .= '<th style="padding:10px 14px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;text-align:right;">Status</th>';
-        $html .= '</tr></thead><tbody>';
-
-        foreach ($pending as $p) {
-            $html .= '<tr>';
-            $html .= '<td style="padding:10px 14px;">';
-            $html .= '<div style="font-weight:600;color:#1e293b;">'.e(optional($p->user)->name ?? '—').'</div>';
-            $html .= '<div style="font-size:11px;color:#64748b;">'.e(optional($p->user)->email).'</div>';
-            $html .= '</td>';
-            $html .= '<td style="padding:10px 14px;color:#475569;">'.e(optional($p->service)->title ?? '—').'</td>';
-            $html .= '<td style="padding:10px 14px;text-align:right;"><span style="background:#fef3c7;color:#92400e;padding:2px 8px;border-radius:10px;font-size:10px;font-weight:600;">'.ucfirst($p->status).'</span></td>';
-            $html .= '</tr>';
-        }
-
-        $html .= '</tbody></table></div>';
-
-        return new Box('Recent Provider Registrations', $html);
-    }
-
-    protected function pendingClientsSummaryBox(): Box
-    {
-        $pending = CorporateClient::query()
-            ->whereIn('status', ['pending', 'under_review'])
-            ->latest()
-            ->limit(5)
-            ->get();
-
-        if ($pending->isEmpty()) {
-            return new Box('Recent Corporate Submissions', '<div style="padding:30px;text-align:center;color:#64748b;font-size:13px;"><i class="fa fa-check-circle" style="color:#10b981;font-size:20px;display:block;margin-bottom:8px;"></i>All corporate accounts are verified.</div>');
-        }
-
-        $html  = '<div class="table-responsive"><table class="table" style="margin:0;font-size:13px;vertical-align:middle;">';
-        $html .= '<thead style="background:#f8fafc;color:#475569;"><tr>';
-        $html .= '<th style="padding:10px 14px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;">Company</th>';
-        $html .= '<th style="padding:10px 14px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;">Contact Info</th>';
-        $html .= '<th style="padding:10px 14px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;text-align:right;">Status</th>';
-        $html .= '</tr></thead><tbody>';
-
-        foreach ($pending as $c) {
-            $html .= '<tr>';
-            $html .= '<td style="padding:10px 14px;">';
-            $html .= '<div style="font-weight:600;color:#1e293b;">'.e($c->company_name).'</div>';
-            $html .= '<div style="font-size:11px;color:#64748b;">TIN: '.e($c->tin_number ?? '—').'</div>';
-            $html .= '</td>';
-            $html .= '<td style="padding:10px 14px;color:#475569;">';
-            $html .= '<div>'.e($c->contact_name).'</div>';
-            $html .= '<div style="font-size:11px;color:#64748b;">'.e($c->contact_email).'</div>';
-            $html .= '</td>';
-            $html .= '<td style="padding:10px 14px;text-align:right;"><span style="background:#fef3c7;color:#92400e;padding:2px 8px;border-radius:10px;font-size:10px;font-weight:600;">'.ucfirst($c->status).'</span></td>';
-            $html .= '</tr>';
-        }
-
-        $html .= '</tbody></table></div>';
-
-        return new Box('Recent Corporate Submissions', $html);
-    }
-
-    /* ═══════════════════════════════════════════════════════════════
-       ROW 4 — PIPELINE & TRANSACTIONS
-       ═══════════════════════════════════════════════════════════════ */
-
-    protected function latestRequestsRow(): Row
-    {
-        $row = new Row();
-        $row->column(12, $this->latestRequestsBox());
-        return $row;
-    }
-
-    protected function latestRequestsBox(): Box
-    {
-        $requests = CorporateServiceRequest::query()
-            ->with(['service:id,title', 'corporateClient:id,company_name,contact_name'])
-            ->latest()
-            ->limit(6)
-            ->get();
-
-        $html  = '<div class="table-responsive"><table class="table" style="margin:0;font-size:13px;vertical-align:middle;">';
-        $html .= '<thead style="background:#f8fafc;color:#475569;"><tr>';
-        $html .= '<th style="padding:10px 14px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;">Code</th>';
-        $html .= '<th style="padding:10px 14px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;">Corporate Partner</th>';
-        $html .= '<th style="padding:10px 14px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;">Service Scope</th>';
-        $html .= '<th style="padding:10px 14px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;">Priority</th>';
-        $html .= '<th style="padding:10px 14px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;">Status</th>';
-        $html .= '</tr></thead><tbody>';
-
-        if ($requests->isEmpty()) {
-            $html .= '<tr><td colspan="5" style="padding:30px;text-align:center;color:#64748b;">No corporate service transactions logged yet.</td></tr>';
-        }
-
-        $statusStyles = [
-            'submitted'   => 'background:#fef3c7;color:#92400e;',
-            'in_review'   => 'background:#e0f2fe;color:#0369a1;',
-            'approved'    => 'background:#dbeafe;color:#1e40af;',
-            'in_progress' => 'background:#ede9fe;color:#5b21b6;',
-            'completed'   => 'background:#d1fae5;color:#065f46;',
-            'rejected'    => 'background:#fee2e2;color:#991b1b;',
-        ];
-
-        foreach ($requests as $r) {
-            $badgeStyle = $statusStyles[$r->status] ?? 'background:#f1f5f9;color:#475569;';
-            $html .= '<tr>';
-            $html .= '<td style="padding:10px 14px;"><code style="font-size:11px;background:#f8fafc;border:1px solid #e2e8f0;padding:2px 6px;border-radius:4px;color:#0f172a;">'.e($r->request_code).'</code></td>';
-            $html .= '<td style="padding:10px 14px;font-weight:600;color:#1e293b;">'.e(optional($r->corporateClient)->company_name ?? '—').'</td>';
-            $html .= '<td style="padding:10px 14px;color:#475569;">'.e(optional($r->service)->title ?? $r->service_title_snapshot ?? '—').'</td>';
-            $html .= '<td style="padding:10px 14px;"><span style="font-size:11px;font-weight:600;text-transform:capitalize;color:#475569;">'.e($r->priority ?? 'normal').'</span></td>';
-            $html .= '<td style="padding:10px 14px;"><span style="display:inline-block;padding:3px 9px;font-size:11px;font-weight:600;border-radius:12px;'.$badgeStyle.'">'.ucfirst(str_replace('_',' ',$r->status)).'</span></td>';
-            $html .= '</tr>';
-        }
-
-        $html .= '</tbody></table></div>';
-
-        return new Box('Active Corporate Service Pipeline', $html);
-    }
-
-    /* ═══════════════════════════════════════════════════════════════
-       ROW 5 — COMMUNICATIONS & CONTENT SNAPSHOT
-       ═══════════════════════════════════════════════════════════════ */
-
-    protected function engagementRow(): Row
-    {
-        $row = new Row();
-
-        $row->column(6, $this->contactInboxBox());
-        $row->column(6, $this->blogSnapshotBox());
-
-        return $row;
-    }
-
-    protected function contactInboxBox(): Box
-    {
-        $messages = ContactSubmission::query()->latest()->limit(5)->get();
-        $unread   = ContactSubmission::where('is_read', false)->count();
-
-        $html  = '<div style="padding:10px 16px;background:#f8fafc;border-bottom:1px solid #f1f5f9;font-size:12px;color:#475569;display:flex;align-items:center;justify-content:space-between;">';
-        $html .= '<span>Unread Inquiries Inbox</span>';
-        $html .= '<span style="background:'.($unread > 0 ? '#ef4444' : '#10b981').';color:#fff;padding:1px 8px;border-radius:10px;font-weight:600;font-size:10px;">'.$unread.' New</span>';
-        $html .= '</div>';
-
-        if ($messages->isEmpty()) {
-            $html .= '<div style="padding:24px;text-align:center;color:#64748b;font-size:13px;">No inquiries found.</div>';
-            return new Box('Customer Support Feed', $html);
-        }
-
-        $html .= '<ul style="list-style:none;padding:0;margin:0;">';
-        foreach ($messages as $m) {
-            $indicator = $m->is_read ? 'background:#cbd5e1;' : 'background:#ef4444;';
-            $html .= '<li style="padding:11px 16px;border-bottom:1px solid #f1f5f9;font-size:13px;">';
-            $html .= '<div style="display:flex;justify-content:space-between;align-items:center;">';
-            $html .= '<span style="display:flex;align-items:center;gap:8px;color:#1e293b;font-weight:600;"><span style="width:6px;height:6px;border-radius:50%;'.$indicator.'display:inline-block;"></span>'.e($m->name).'</span>';
-            $html .= '<span style="font-size:11px;color:#64748b;">'.e(optional($m->created_at)->diffForHumans()).'</span>';
-            $html .= '</div>';
-            $html .= '<div style="color:#64748b;font-size:12px;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'.e($m->subject ?? $m->message).'</div>';
-            $html .= '</li>';
-        }
-        $html .= '</ul>';
-
-        return new Box('Customer Support Feed', $html);
-    }
-
-    protected function blogSnapshotBox(): Box
-    {
-        $posts = Blog::query()->latest()->limit(5)->get(['id', 'title', 'status', 'views', 'created_at']);
-
-        if ($posts->isEmpty()) {
-            return new Box('Blog Publications', '<div style="padding:24px;text-align:center;color:#64748b;font-size:13px;">No publications available.</div>');
-        }
-
-        $html = '<ul style="list-style:none;padding:0;margin:0;">';
-        foreach ($posts as $b) {
-            $statusColors = [
-                'published' => 'background:#d1fae5;color:#065f46;',
-                'draft'     => 'background:#fef3c7;color:#92400e;',
-                'archived'  => 'background:#f1f5f9;color:#475569;',
-            ];
-            $colorBadge = $statusColors[$b->status] ?? 'background:#f1f5f9;color:#475569;';
-
-            $html .= '<li style="padding:11px 16px;border-bottom:1px solid #f1f5f9;font-size:13px;">';
-            $html .= '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">';
-            $html .= '<span style="color:#1e293b;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'.e($b->title).'</span>';
-            $html .= '<span style="display:inline-block;padding:2px 8px;font-size:10px;font-weight:600;border-radius:10px;flex-shrink:0;'.$colorBadge.'">'.ucfirst($b->status).'</span>';
-            $html .= '</div>';
-            $html .= '<div style="color:#64748b;font-size:11px;margin-top:3px;">'.number_format($b->views).' views · Published '.e(optional($b->created_at)->diffForHumans()).'</div>';
-            $html .= '</li>';
-        }
-        $html .= '</ul>';
-
-        return new Box('Recent Blog Publications', $html);
-    }
-
-    /* ═══════════════════════════════════════════════════════════════
-       ROW 6 — SYSTEM TELEMETRY & HEALTH METRICS (Pure Read-Only)
-       ═══════════════════════════════════════════════════════════════ */
-
-    protected function systemRow(): Row
-    {
-        $row = new Row();
-
-        $row->column(4, $this->envBox());
-        $row->column(4, $this->dbBox());
-        $row->column(4, $this->pieChartBox());
-
-        return $row;
-    }
-
-    protected function envBox(): Box
-    {
-        $items = [
-            'App Name'    => config('app.name'),
-            'Environment' => app()->environment(),
-            'Debug Mode'  => config('app.debug') ? 'ACTIVE' : 'SECURE',
-            'Laravel'     => app()->version(),
-            'PHP Runtime' => PHP_VERSION,
-        ];
-
-        $html = '<ul style="list-style:none;padding:12px 16px;margin:0;font-size:13px;cursor:default;">';
-        foreach ($items as $k => $v) {
-            $html .= '<li style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid #f8fafc;">';
-            $html .= '<span style="color:#64748b;">'.e($k).'</span>';
-            $html .= '<span style="color:#1e293b;font-weight:600;">'.e($v).'</span>';
-            $html .= '</li>';
-        }
-        $html .= '</ul>';
-
-        return new Box('Environment Parameters', $html);
-    }
-
-    protected function dbBox(): Box
-    {
-        $driver    = DB::connection()->getDriverName();
-        $users     = User::count();
-        $providers = Provider::count();
-        $clients   = CorporateClient::count();
-        $requests  = CorporateServiceRequest::count();
-
-        $html  = '<ul style="list-style:none;padding:12px 16px;margin:0;font-size:13px;cursor:default;">';
-        $html .= '<li style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid #f8fafc;"><span style="color:#64748b;">DB Engine</span><span style="color:#1e293b;font-weight:600;text-transform:uppercase;">'.e($driver).'</span></li>';
-        $html .= '<li style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid #f8fafc;"><span style="color:#64748b;">User Records</span><span style="color:#1e293b;font-weight:600;">'.number_format($users).'</span></li>';
-        $html .= '<li style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid #f8fafc;"><span style="color:#64748b;">Provider Profiles</span><span style="color:#1e293b;font-weight:600;">'.number_format($providers).'</span></li>';
-        $html .= '<li style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid #f8fafc;"><span style="color:#64748b;">Corporate Clients</span><span style="color:#1e293b;font-weight:600;">'.number_format($clients).'</span></li>';
-        $html .= '<li style="display:flex;justify-content:space-between;padding:7px 0;"><span style="color:#64748b;">Service Requests</span><span style="color:#1e293b;font-weight:600;">'.number_format($requests).'</span></li>';
-        $html .= '</ul>';
-
-        return new Box('Database Analytics', $html);
-    }
-
-    protected function pieChartBox(): Box
-    {
-        $users     = User::count();
-        $providers = Provider::count();
-        $clients   = CorporateClient::count();
-        $requests  = CorporateServiceRequest::count();
-
-        $html = '
-        <div style="padding:12px 16px; display:flex; flex-direction:column; align-items:center; cursor:default;">
-            <div style="width:100%; height:140px; position:relative;">
-                <canvas id="platformPieChart"></canvas>
+        $html = <<<HTML
+        <div class="tf-chart-wrap">
+            <div class="tf-chart-legend">
+                <span><i style="background:#0ea5e9"></i> Users</span>
+                <span><i style="background:#6366f1"></i> Providers</span>
+                <span><i style="background:#10b981"></i> Requests</span>
             </div>
+            <canvas id="trendChart" height="120"></canvas>
         </div>
         <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
         <script>
-            document.addEventListener("DOMContentLoaded", function() {
-                const ctx = document.getElementById("platformPieChart");
-                if (ctx && !ctx.chartInitialized) {
-                    ctx.chartInitialized = true;
-                    new Chart(ctx.getContext("2d"), {
-                        type: "pie",
-                        data: {
-                            labels: ["Users", "Providers", "Clients", "Requests"],
-                            datasets: [{
-                                data: ['.e($users).', '.e($providers).', '.e($clients).', '.e($requests).'],
-                                backgroundColor: ["#0f172a", "#0ea5e9", "#6366f1", "#f59e0b"],
-                                borderWidth: 1
-                            }]
-                        },
-                        options: {
-                            responsive: true,
-                            maintainAspectRatio: false,
-                            plugins: {
-                                legend: {
-                                    position: "bottom",
-                                    labels: { boxWidth: 10, font: { size: 10 } }
-                                }
-                            }
-                        }
-                    });
+        document.addEventListener("DOMContentLoaded", function() {
+            const el = document.getElementById("trendChart");
+            if (!el || el.chartInitialized) return;
+            el.chartInitialized = true;
+            new Chart(el.getContext("2d"), {
+                type: "line",
+                data: {
+                    labels: {$this->json($labels)},
+                    datasets: [
+                        { label: "Users",     data: {$this->json($users)},     borderColor: "#0ea5e9", backgroundColor: "rgba(14,165,233,.08)", tension: .35, borderWidth: 2, pointRadius: 0, fill: true },
+                        { label: "Providers", data: {$this->json($providers)}, borderColor: "#6366f1", backgroundColor: "rgba(99,102,241,.08)", tension: .35, borderWidth: 2, pointRadius: 0, fill: true },
+                        { label: "Requests",  data: {$this->json($requests)},  borderColor: "#10b981", backgroundColor: "rgba(16,185,129,.08)", tension: .35, borderWidth: 2, pointRadius: 0, fill: true }
+                    ]
+                },
+                options: {
+                    responsive: true, maintainAspectRatio: false,
+                    interaction: { intersect: false, mode: "index" },
+                    plugins: { legend: { display: false }, tooltip: { padding: 10, cornerRadius: 8, boxPadding: 6 } },
+                    scales: {
+                        x: { grid: { display: false }, ticks: { font: { size: 11 }, color: "#94a3b8" } },
+                        y: { beginAtZero: true, grid: { color: "#f1f5f9", drawBorder: false }, ticks: { precision: 0, font: { size: 11 }, color: "#94a3b8" } }
+                    }
                 }
             });
-        </script>';
+        });
+        </script>
+        HTML;
 
-        return new Box('Platform Metrics Share', $html);
+        $row->column(12, $this->cardWrap('Growth — Last 14 Days', 'New users, providers and corporate requests per day', $html));
+
+        return $row;
     }
 
-    /* ═══════════════════════════════════════════════════════════════
-       HELPER — Modernized Unlinked Card Builder
-       ═══════════════════════════════════════════════════════════════ */
+    /* ════════════════════════════════════════════════
+     |  ROW 4 — PLATFORM HEALTH QUEUES
+     * ════════════════════════════════════════════════ */
 
-    protected function kpiCard(
-        string $label,
-        $value,
-        string $icon,
-        string $hexColor,
-        string $subtitle = ''
-    ): Box {
-        $html  = '<div style="padding:16px;color:#ffffff;position:relative;background:'.$hexColor.';border-radius:6px;overflow:hidden;">';
-        $html .= '<div style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.8px;opacity:0.8;">'.e($label).'</div>';
-        $html .= '<div style="font-size:32px;font-weight:700;line-height:1.15;margin-top:8px;">'.e((string) $value).'</div>';
-        if ($subtitle !== '') {
-            $html .= '<div style="font-size:11px;margin-top:8px;opacity:0.85;font-weight:500;">'.e($subtitle).'</div>';
+    protected function platformQueueRow(): Row
+    {
+        $row = new Row();
+
+        $complaints = $this->safeGet(Complaint::class, fn ($q) => $q->whereIn('status', ['open', 'investigating'])->oldest()->limit(4));
+
+        $row->column(4, $this->queueCard(
+            'Open Complaints',
+            'Needs review',
+            $complaints->map(fn ($c) => [
+                'title'    => $c->subject ?? ('Complaint #' . $c->id),
+                'subtitle' => $c->status ?? '—',
+            ])->all()
+        ));
+
+        $tickets = $this->safeGet(SupportTicket::class, fn ($q) => $q->whereIn('status', ['open', 'pending'])->oldest()->limit(4));
+
+        $row->column(4, $this->queueCard(
+            'Open Tickets',
+            'Support requests',
+            $tickets->map(fn ($t) => [
+                'title'    => $t->subject ?? ('Ticket #' . $t->id),
+                'subtitle' => $t->status ?? '—',
+            ])->all()
+        ));
+
+        $emergencies = $this->safeGet(EmergencyIncident::class, fn ($q) => $q->where('status', 'open')->latest()->limit(4));
+
+        $row->column(4, $this->queueCard(
+            'Open Emergencies',
+            'Active incidents',
+            $emergencies->map(fn ($e) => [
+                'title'    => $e->title ?? ('Incident #' . $e->id),
+                'subtitle' => $e->status ?? '—',
+            ])->all()
+        ));
+
+        return $row;
+    }
+
+    /* ════════════════════════════════════════════════
+     |  ROW 5 — LIVE FEED
+     * ════════════════════════════════════════════════ */
+
+    protected function feedRow(): Row
+    {
+        $row = new Row();
+
+        $feed = $this->liveFeed(12);
+        $html = '';
+
+        if (empty($feed)) {
+            $html = '<div class="tf-empty">No activity yet.</div>';
+        } else {
+            $html = '<ul class="tf-feed">';
+            foreach ($feed as $item) {
+                [$icon, $tone] = match ($item['type']) {
+                    'booking'    => ['calendar', 'sky'],
+                    'commission' => ['coins', 'emerald'],
+                    'payment'    => ['wallet', 'indigo'],
+                    'review'     => ['star', 'amber'],
+                    default      => ['activity', 'slate'],
+                };
+                $html .= '<li class="tf-feed-item">';
+                $html .= '<span class="tf-feed-icon tf-tone-' . $tone . '"><i class="fa fa-' . $icon . '"></i></span>';
+                $html .= '<span class="tf-feed-text">' . e($item['text']) . '</span>';
+                $html .= '<span class="tf-feed-time">' . e(optional($item['at'])->diffForHumans() ?? '—') . '</span>';
+                $html .= '</li>';
+            }
+            $html .= '</ul>';
         }
-        $html .= '<i class="fa fa-'.e($icon).'" style="position:absolute;top:16px;right:16px;font-size:42px;opacity:0.15;"></i>';
-        $html .= '</div>';
+
+        $row->column(12, $this->cardWrap('Live Feed', 'Recent platform activity', $html));
+
+        return $row;
+    }
+
+    /* ════════════════════════════════════════════════
+     |  ROW 6 — COMPLETED JOBS
+     * ════════════════════════════════════════════════ */
+
+    protected function completedJobsRow(Carbon $start, Carbon $end): Row
+    {
+        $row = new Row();
+
+        $jobs = $this->completedJobs(10, $start, $end);
+
+        if (empty($jobs)) {
+            $row->column(12, $this->cardWrap('Recent Completed Jobs', '', '<div class="tf-empty">No completed jobs in this period.</div>'));
+            return $row;
+        }
+
+        $html  = '<div class="tf-table-wrap"><table class="tf-table"><thead><tr>';
+        $html .= '<th>Service</th><th>Customer</th><th>Provider</th>';
+        $html .= '<th class="ta-r">Price</th><th class="ta-r">Commission</th><th class="ta-r">Provider Net</th>';
+        $html .= '<th>Payment</th>';
+        $html .= '</tr></thead><tbody>';
+
+        foreach ($jobs as $j) {
+            $badge = $j['payment_status'] === 'Paid' ? 'is-paid' : 'is-pending';
+
+            $html .= '<tr>';
+            $html .= '<td class="tf-td-strong">' . e($j['order']->service_name ?? '—') . '</td>';
+            $html .= '<td>' . e(optional($j['order']->user)->full_name ?? '—') . '</td>';
+            $html .= '<td>' . e(optional($j['order']->providerUser)->full_name ?? '—') . '</td>';
+            $html .= '<td class="ta-r">' . e($this->currency($j['job_price'])) . '</td>';
+            $html .= '<td class="ta-r tf-td-accent">' . e($this->currency($j['commission'])) . '</td>';
+            $html .= '<td class="ta-r">' . e($this->currency($j['provider_earnings'])) . '</td>';
+            $html .= '<td><span class="tf-badge ' . $badge . '">' . e($j['payment_status']) . '</span></td>';
+            $html .= '</tr>';
+        }
+
+        $html .= '</tbody></table></div>';
+
+        $row->column(12, $this->cardWrap('Recent Completed Jobs', 'Last ' . count($jobs) . ' completed orders', $html));
+
+        return $row;
+    }
+
+    /* ════════════════════════════════════════════════
+     |  DATA METHODS
+     * ════════════════════════════════════════════════ */
+
+    protected function commissionRate(): float
+    {
+        // Keep in sync with ProviderWalletService::platformCommissionRate()
+        return 0.15;
+    }
+
+    protected function sumCommissionCollected(?Carbon $start, ?Carbon $end): float
+    {
+        if (! Schema::hasTable('wallet_transactions')) return 0.0;
+        $q = WalletTransaction::query()->where('type', 'commission');
+        if ($start && $end) $q->whereBetween('created_at', [$start, $end]);
+        return (float) $q->sum(DB::raw('ABS(amount_etb)'));
+    }
+
+    protected function sumProviderPayouts(?Carbon $start, ?Carbon $end): float
+    {
+        if (! Schema::hasTable('wallet_transactions')) return 0.0;
+        $q = WalletTransaction::query()->where('type', 'withdrawal');
+        if ($start && $end) $q->whereBetween('created_at', [$start, $end]);
+        return (float) $q->sum(DB::raw('ABS(amount_etb)'));
+    }
+
+    protected function liveFeed(int $limit = 12): array
+    {
+        $feed = [];
+
+        foreach (ServiceOrder::query()->orderByDesc('created_at')->limit(6)->get() as $o) {
+            $feed[] = [
+                'at'   => $o->created_at,
+                'type' => 'booking',
+                'text' => "Booking {$o->status}: {$o->service_name} (#{$o->id})",
+            ];
+        }
+
+        if (Schema::hasTable('wallet_transactions')) {
+            foreach (WalletTransaction::query()->orderByDesc('created_at')->limit(6)->get() as $tx) {
+                $feed[] = [
+                    'at'   => $tx->created_at,
+                    'type' => $tx->type === 'commission' ? 'commission' : 'payment',
+                    'text' => ucfirst(str_replace('_', ' ', $tx->type)) . ' · ETB ' . number_format(abs((float) $tx->amount_etb), 0),
+                ];
+            }
+        }
+
+        if (Schema::hasTable('order_ratings')) {
+            foreach (OrderRating::query()->orderByDesc('created_at')->limit(4)->get() as $r) {
+                $feed[] = [
+                    'at'   => $r->created_at,
+                    'type' => 'review',
+                    'text' => "Review {$r->rating}★" . ($r->review ? ': ' . str($r->review)->limit(60) : ''),
+                ];
+            }
+        }
+
+        usort($feed, fn ($a, $b) => ($b['at']?->timestamp ?? 0) <=> ($a['at']?->timestamp ?? 0));
+
+        return array_slice($feed, 0, $limit);
+    }
+
+    protected function completedJobs(int $limit, Carbon $start, Carbon $end): array
+    {
+        $rate = $this->commissionRate();
+
+        return ServiceOrder::query()
+            ->with(['user:id,full_name,phone', 'providerUser:id,full_name,phone'])
+            ->where('status', 'completed')
+            ->whereBetween('updated_at', [$start, $end])
+            ->orderByDesc('updated_at')
+            ->limit($limit)
+            ->get()
+            ->map(function (ServiceOrder $order) use ($rate) {
+                $price = (float) $order->price_etb;
+
+                $commission = 0.0;
+                if (Schema::hasTable('wallet_transactions')) {
+                    $tx = WalletTransaction::query()
+                        ->where('type', 'commission')
+                        ->where('reference', $order->id)
+                        ->first();
+                    if ($tx) $commission = round(abs((float) $tx->amount_etb), 2);
+                }
+                if ($commission <= 0) $commission = round($price * $rate, 2);
+
+                return [
+                    'order'             => $order,
+                    'job_price'         => $price,
+                    'commission'        => $commission,
+                    'provider_earnings' => round(max(0, $price - $commission), 2),
+                    'payment_status'    => $order->top_up_paid ? 'Paid' : 'Pending payment',
+                ];
+            })
+            ->all();
+    }
+
+    /* ════════════════════════════════════════════════
+     |  SAFE QUERY HELPERS
+     * ════════════════════════════════════════════════ */
+
+    protected function safeCount(string $modelClass, ?callable $filter = null): int
+    {
+        try {
+            $model = new $modelClass;
+            if (! Schema::hasTable($model->getTable())) return 0;
+            $q = $modelClass::query();
+            if ($filter) $filter($q);
+            return (int) $q->count();
+        } catch (\Throwable $e) { return 0; }
+    }
+
+    protected function safeGet(string $modelClass, ?callable $filter = null)
+    {
+        try {
+            $model = new $modelClass;
+            if (! Schema::hasTable($model->getTable())) return collect();
+            $q = $modelClass::query();
+            if ($filter) $filter($q);
+            return $q->get();
+        } catch (\Throwable $e) { return collect(); }
+    }
+
+    protected function providerCount(?callable $filter = null): int
+    {
+        if (Schema::hasTable((new Provider)->getTable())) {
+            return $this->safeCount(Provider::class, $filter);
+        }
+        return $this->safeCount(User::class, function ($q) use ($filter) {
+            $q->where('role', 'provider');
+            if ($filter) $filter($q);
+        });
+    }
+
+    /* ════════════════════════════════════════════════
+     |  UI BUILDERS
+     * ════════════════════════════════════════════════ */
+
+    protected function kpiCard(string $label, $value, string $sub, string $icon, string $accent): Box
+    {
+        $formatted = $this->currency($value);
+        $tint = $this->tint($accent);
+        $labelEsc = e($label);
+        $subEsc = e($sub);
+        $iconEsc = e($icon);
+
+        $html = <<<HTML
+        <div class="tf-kpi">
+            <div class="tf-kpi-head">
+                <span class="tf-kpi-label">{$labelEsc}</span>
+                <span class="tf-kpi-icon" style="background:{$tint};color:{$accent};"><i class="fa fa-{$iconEsc}"></i></span>
+            </div>
+            <div class="tf-kpi-value">{$formatted}</div>
+            <div class="tf-kpi-sub">{$subEsc}</div>
+        </div>
+        HTML;
 
         $box = new Box('', $html);
         $box->style('default');
-
         return $box;
+    }
+
+    protected function listCard(string $title, string $subtitle, array $rows, array $highlight = []): Box
+    {
+        $html = '<div class="tf-list">';
+        foreach ($rows as [$label, $value]) {
+            $isHighlight = in_array($label, $highlight, true);
+            $html .= '<div class="tf-list-row' . ($isHighlight ? ' is-hl' : '') . '">';
+            $html .= '<span class="tf-list-label">' . e($label) . '</span>';
+            $html .= '<span class="tf-list-value">' . e($value) . '</span>';
+            $html .= '</div>';
+        }
+        $html .= '</div>';
+        return $this->cardWrap($title, $subtitle, $html);
+    }
+
+    protected function queueCard(string $title, string $subtitle, array $items): Box
+    {
+        if (empty($items)) {
+            return $this->cardWrap($title, $subtitle, '<div class="tf-empty">All clear — nothing pending.</div>');
+        }
+
+        $html = '<ul class="tf-queue">';
+        foreach ($items as $item) {
+            $html .= '<li class="tf-queue-item">';
+            $html .= '<div class="tf-queue-dot"></div>';
+            $html .= '<div class="tf-queue-body">';
+            $html .= '<div class="tf-queue-title">' . e($item['title']) . '</div>';
+            $html .= '<div class="tf-queue-sub">' . e($item['subtitle']) . '</div>';
+            $html .= '</div>';
+            $html .= '</li>';
+        }
+        $html .= '</ul>';
+        return $this->cardWrap($title, $subtitle, $html);
+    }
+
+    protected function cardWrap(string $title, string $subtitle, string $body): Box
+    {
+        $head  = '<div class="tf-card-head">';
+        $head .= '<div>';
+        $head .= '<div class="tf-card-title">' . e($title) . '</div>';
+        if ($subtitle) $head .= '<div class="tf-card-sub">' . e($subtitle) . '</div>';
+        $head .= '</div>';
+        $head .= '</div>';
+
+        $html = '<div class="tf-card">' . $head . '<div class="tf-card-body">' . $body . '</div></div>';
+        $box = new Box('', $html);
+        $box->style('default');
+        return $box;
+    }
+
+    /* ════════════════════════════════════════════════
+     |  STYLES
+     * ════════════════════════════════════════════════ */
+
+    protected function styles(): string
+    {
+        static $injected = false;
+        if ($injected) return '';
+        $injected = true;
+
+        return <<<HTML
+        <style>
+        /* ---------- Layout ---------- */
+        .content-wrapper { background:#f8fafc; }
+        .row { margin-bottom: 4px; }
+        .col-md-3, .col-md-4, .col-md-5, .col-md-6, .col-md-7, .col-md-12 { margin-bottom: 16px; }
+
+        /* ---------- Filter bar ---------- */
+        .tf-filter { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:14px 16px; background:#fff; border-radius:10px; border:1px solid #e5e7eb; margin:0; }
+        .tf-pill { display:inline-flex; align-items:center; height:34px; padding:0 16px; border-radius:999px; font-size:13px; font-weight:500; color:#475569; background:#fff; border:1px solid #e5e7eb; text-decoration:none; transition:all .15s ease; }
+        .tf-pill:hover { background:#f8fafc; color:#0f172a; border-color:#cbd5e1; text-decoration:none; }
+        .tf-pill:focus-visible { outline:2px solid #059669; outline-offset:2px; }
+        .tf-pill.is-active { background:#059669; color:#fff; border-color:#059669; font-weight:600; }
+        .tf-pill.is-active:hover { background:#047857; border-color:#047857; color:#fff; }
+        .tf-date { display:inline-flex; align-items:center; height:34px; padding:0 4px 0 14px; border-radius:999px; border:1px solid #e5e7eb; background:#fff; color:#334155; font-size:13px; }
+        .tf-date input { border:0; outline:0; background:transparent; font-size:13px; color:#334155; width:130px; padding:0 8px 0 0; font-variant-numeric:tabular-nums; }
+        .tf-date input::-webkit-calendar-picker-indicator { cursor:pointer; opacity:.6; }
+        .tf-date input::-webkit-calendar-picker-indicator:hover { opacity:1; }
+        .tf-sep { color:#cbd5e1; margin:0 2px; }
+        .tf-btn { display:inline-flex; align-items:center; height:34px; padding:0 18px; border-radius:999px; font-size:13px; font-weight:600; color:#fff; background:#0f172a; border:1px solid #0f172a; text-decoration:none; cursor:pointer; transition:all .15s ease; }
+        .tf-btn:hover { background:#1e293b; color:#fff; }
+        .tf-btn:focus-visible { outline:2px solid #059669; outline-offset:2px; }
+
+        /* ---------- Cards ---------- */
+        .tf-card { background:#fff; border:1px solid #e5e7eb; border-radius:12px; overflow:hidden; transition:box-shadow .15s ease; }
+        .tf-card:hover { box-shadow: 0 4px 12px rgba(15,23,42,.04); }
+        .tf-card-head { display:flex; align-items:flex-start; justify-content:space-between; padding:16px 18px 10px; }
+        .tf-card-title { font-size:14px; font-weight:600; color:#0f172a; letter-spacing:-.01em; }
+        .tf-card-sub { font-size:12px; color:#94a3b8; margin-top:2px; }
+        .tf-card-body { padding: 4px 18px 16px; }
+
+        /* ---------- KPI ---------- */
+        .tf-kpi { padding: 16px 18px 18px; }
+        .tf-kpi-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; }
+        .tf-kpi-label { font-size:11px; font-weight:600; color:#64748b; text-transform:uppercase; letter-spacing:.6px; }
+        .tf-kpi-icon { width:30px; height:30px; border-radius:8px; display:inline-flex; align-items:center; justify-content:center; font-size:13px; }
+        .tf-kpi-value { font-size:28px; font-weight:700; color:#0f172a; line-height:1.1; letter-spacing:-.02em; font-variant-numeric: tabular-nums; }
+        .tf-kpi-sub { font-size:12px; color:#94a3b8; margin-top:6px; }
+
+        /* ---------- List card ---------- */
+        .tf-list { display:flex; flex-direction:column; }
+        .tf-list-row { display:flex; justify-content:space-between; align-items:center; padding:10px 0; border-bottom:1px solid #f1f5f9; font-size:13px; }
+        .tf-list-row:last-child { border-bottom:0; }
+        .tf-list-label { color:#64748b; }
+        .tf-list-value { color:#0f172a; font-weight:600; font-variant-numeric: tabular-nums; }
+        .tf-list-row.is-hl .tf-list-value { color:#059669; }
+
+        /* ---------- Queue ---------- */
+        .tf-queue { list-style:none; padding:0; margin:0; }
+        .tf-queue-item { display:flex; gap:12px; align-items:flex-start; padding:12px 0; border-bottom:1px solid #f1f5f9; }
+        .tf-queue-item:last-child { border-bottom:0; }
+        .tf-queue-dot { width:6px; height:6px; border-radius:50%; background:#f59e0b; margin-top:7px; flex-shrink:0; }
+        .tf-queue-title { font-size:13px; font-weight:600; color:#1e293b; }
+        .tf-queue-sub { font-size:12px; color:#94a3b8; margin-top:2px; }
+
+        /* ---------- Feed ---------- */
+        .tf-feed { list-style:none; padding:0; margin:0; }
+        .tf-feed-item { display:flex; align-items:center; gap:12px; padding:10px 0; border-bottom:1px solid #f1f5f9; font-size:13px; }
+        .tf-feed-item:last-child { border-bottom:0; }
+        .tf-feed-icon { width:26px; height:26px; border-radius:8px; display:inline-flex; align-items:center; justify-content:center; font-size:11px; flex-shrink:0; }
+        .tf-feed-text { flex:1; color:#1e293b; }
+        .tf-feed-time { font-size:11px; color:#94a3b8; white-space:nowrap; }
+        .tf-tone-sky     { background:#e0f2fe; color:#0284c7; }
+        .tf-tone-emerald { background:#d1fae5; color:#059669; }
+        .tf-tone-indigo  { background:#e0e7ff; color:#4f46e5; }
+        .tf-tone-amber   { background:#fef3c7; color:#d97706; }
+        .tf-tone-slate   { background:#f1f5f9; color:#64748b; }
+
+        /* ---------- Chart ---------- */
+        .tf-chart-wrap { padding: 6px 8px 0; height: 260px; position: relative; }
+        .tf-chart-legend { display:flex; gap:16px; font-size:12px; color:#64748b; padding:8px 4px; }
+        .tf-chart-legend span { display:inline-flex; align-items:center; gap:6px; }
+        .tf-chart-legend i { width:8px; height:8px; border-radius:2px; display:inline-block; }
+
+        /* ---------- Table ---------- */
+        .tf-table-wrap { overflow-x:auto; margin: 0 -18px; padding: 0 18px; }
+        .tf-table { width:100%; border-collapse:collapse; font-size:13px; }
+        .tf-table thead th { text-align:left; font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:.5px; color:#94a3b8; padding:10px 8px; border-bottom:1px solid #e5e7eb; white-space:nowrap; }
+        .tf-table tbody td { padding:12px 8px; border-bottom:1px solid #f1f5f9; color:#334155; white-space:nowrap; }
+        .tf-table tbody tr:last-child td { border-bottom:0; }
+        .tf-table tbody tr:hover { background:#f8fafc; }
+        .tf-td-strong { font-weight:600; color:#0f172a; }
+        .tf-td-accent { color:#059669; font-weight:600; font-variant-numeric: tabular-nums; }
+        .ta-r { text-align:right; font-variant-numeric: tabular-nums; }
+        .tf-badge { display:inline-flex; align-items:center; padding:3px 10px; border-radius:999px; font-size:11px; font-weight:600; }
+        .tf-badge.is-paid { background:#d1fae5; color:#065f46; }
+        .tf-badge.is-pending { background:#fef3c7; color:#92400e; }
+
+        /* ---------- Empty ---------- */
+        .tf-empty { padding: 24px 0; text-align:center; color:#94a3b8; font-size:13px; }
+        </style>
+        HTML;
+    }
+
+    /* ════════════════════════════════════════════════
+     |  FORMATTERS
+     * ════════════════════════════════════════════════ */
+
+    protected function currency($value): string
+    {
+        if (!is_numeric($value)) return (string) $value;
+        return 'ETB ' . number_format((float) $value, 0);
+    }
+
+    protected function shortCurrency($value): string
+    {
+        $n = (float) $value;
+        if ($n >= 1_000_000) return 'ETB ' . number_format($n / 1_000_000, 1) . 'M';
+        if ($n >= 1_000)     return 'ETB ' . number_format($n / 1_000, 1) . 'K';
+        return 'ETB ' . number_format($n, 0);
+    }
+
+    protected function tint(string $hex): string
+    {
+        $hex = ltrim($hex, '#');
+        if (strlen($hex) === 3) $hex = $hex[0].$hex[0].$hex[1].$hex[1].$hex[2].$hex[2];
+        if (strlen($hex) !== 6) return '#f1f5f9';
+        [$r, $g, $b] = [hexdec(substr($hex, 0, 2)), hexdec(substr($hex, 2, 2)), hexdec(substr($hex, 4, 2))];
+        $blend = fn ($c) => (int) round($c * 0.12 + 255 * 0.88);
+        return sprintf('#%02x%02x%02x', $blend($r), $blend($g), $blend($b));
+    }
+
+    protected function json($value): string
+    {
+        return json_encode($value, JSON_UNESCAPED_SLASHES);
     }
 }

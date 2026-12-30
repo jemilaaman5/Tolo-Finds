@@ -2,94 +2,94 @@
 
 namespace App\Http\Controllers;
 
-use App\Mail\ApplicationApprovedMail;
-use App\Mail\ApplicationRejectedMail;
-use App\Mail\ApplicationSubmittedMail;
 use App\Models\Notification;
-use App\Models\Provider;
 use App\Models\ProviderDocument;
-use App\Models\Service;
+use App\Models\ProviderProfile;
 use App\Models\ServiceCategory;
+use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 
-
 class NewApplicationController extends Controller
 {
-    /* ================================================================
-       PUBLIC — PROVIDER SIDE
-       ================================================================ */
+    /* ════════════════════════════════════════════════
+     |  PUBLIC — PROVIDER SIDE
+     * ════════════════════════════════════════════════ */
 
-    /**
-     * Show the onboarding wizard.
-     * Enforces "one application per user" unless rejected.
-     */
     public function index()
     {
+        /** @var User $user */
         $user = Auth::user();
 
-        $provider = Provider::where('user_id', $user->id)->first();
+        $profile = $user->providerProfile;
 
-        // 🔒 Block: already applied and not rejected
-        if ($provider && in_array($provider->status, ['under_review', 'approved'], true)) {
+        if ($profile && in_array($profile->kyc_status, ['under_review', 'approved'], true)) {
             return redirect()
                 ->route('new-applications.status')
                 ->with('info', 'You have already submitted an application.');
         }
 
-        // First time — create a draft
-        if (! $provider) {
-            $provider = Provider::create([
-                'user_id' => $user->id,
-                'status'  => 'pending',
+        if (! $profile) {
+            $profile = ProviderProfile::create([
+                'user_id'             => $user->id,
+                'slug'                => 'prov_' . $user->id,
+                'username'            => 'prov_' . $user->id,
+                'kyc_status'          => 'pending',
+                'company_type'        => 'self_employed',
+                'working_hours_start' => '08:00',
+                'working_hours_end'   => '18:00',
+                'working_days'        => ['monday','tuesday','wednesday','thursday','friday'],
+                'service_radius_km'   => 15,
             ]);
         }
 
-        $provider->load(['documents', 'paymentMethods', 'primaryPaymentMethod']);
+        $profile->refresh();
+        $user->load(['providerDocuments']);
 
         return Inertia::render('NewApplications/Index', [
-            'provider'   => $this->transformProvider($provider),
+            'user'       => $this->transformUser($user),
+            'profile'    => $this->transformProfile($profile),
             'services'   => $this->getServicesGroupedByCategory(),
             'locations'  => $this->getEthiopianLocations(),
             'authUser'   => [
                 'id'    => $user->id,
-                'name'  => $user->name,
+                'name'  => $user->display_name,
                 'email' => $user->email,
             ],
-            'resumeStep' => $this->computeResumeStep($provider),
-            'status'     => $provider->status,
+            'resumeStep' => $this->computeResumeStep($user, $profile),
+            'status'     => $profile->kyc_status ?? 'pending',
         ]);
     }
 
-    /**
-     * Simple status page for users who already applied.
-     */
     public function status()
     {
+        /** @var User $user */
         $user = Auth::user();
-        $provider = Provider::where('user_id', $user->id)->firstOrFail();
+        $profile = $user->providerProfile;
 
         return Inertia::render('NewApplications/Status', [
-            'provider' => $this->transformProvider($provider),
+            'profile' => $profile ? $this->transformProfile($profile) : null,
         ]);
     }
 
-    /**
-     * Save one step of the wizard.
-     */
+    /* ════════════════════════════════════════════════
+     |  SAVE STEP
+     * ════════════════════════════════════════════════ */
+
     public function saveStep(Request $request)
     {
+        /** @var User $user */
         $user = Auth::user();
-        $provider = Provider::where('user_id', $user->id)->firstOrFail();
+        $profile = $user->providerProfile;
+        abort_unless($profile, 404, 'No provider profile found.');
 
         abort_if(
-            in_array($provider->status, ['under_review', 'approved'], true),
+            in_array($profile->kyc_status, ['under_review', 'approved'], true),
             403,
             'Your application is locked while under review or after approval.'
         );
@@ -97,15 +97,15 @@ class NewApplicationController extends Controller
         $step = (int) $request->input('step');
         $validated = $request->validate($this->rulesForStep($step));
 
-        DB::transaction(function () use ($provider, $step, $validated) {
+        DB::transaction(function () use ($user, $profile, $step, $validated) {
             match ($step) {
-                1 => $this->saveStep1Account($provider, $validated),
-                2 => $this->saveStep2Identity($provider, $validated),
-                3 => $this->saveStep3Service($provider, $validated),
-                4 => $this->saveStep4Area($provider, $validated),
-                5 => $this->saveStep5Pricing($provider, $validated),
-                6 => $this->saveStep6Payment($provider, $validated),
-                7 => $this->saveStep7Consents($provider, $validated),
+                1 => $this->saveStep1Account($user, $validated),
+                2 => $this->saveStep2Identity($user, $validated),
+                3 => $this->saveStep3Service($profile, $validated),
+                4 => $this->saveStep4Area($profile, $validated),
+                5 => $this->saveStep5Pricing($profile, $validated),
+                6 => $this->saveStep6Payment($user, $validated),
+                7 => $this->saveStep7Consents($profile, $validated),
                 default => throw new \InvalidArgumentException("Unknown step: {$step}"),
             };
         });
@@ -113,48 +113,59 @@ class NewApplicationController extends Controller
         return back()->with('success', "Step {$step} saved.");
     }
 
-    /**
-     * Upload a single document.
-     */
+    /* ════════════════════════════════════════════════
+     |  DOCUMENT UPLOAD / DELETE  ← FIXED HERE
+     * ════════════════════════════════════════════════ */
+
     public function uploadDocument(Request $request)
     {
+        /** @var User $user */
         $user = Auth::user();
-        $provider = Provider::where('user_id', $user->id)->firstOrFail();
+        $profile = $user->providerProfile;
+        abort_unless($profile, 404);
 
         abort_if(
-            in_array($provider->status, ['under_review', 'approved'], true),
+            in_array($profile->kyc_status, ['under_review', 'approved'], true),
             403,
-            'Your application is locked while under review or after approval.'
+            'Your application is locked.'
         );
 
         $validated = $request->validate([
             'type' => ['required', Rule::in([
-                'id_front', 'id_back', 'selfie_with_id',
-                'certification', 'portfolio_image',
-                'police_clearance', 'trade_license',
-                'insurance_proof', 'business_registry',
+                'national_id_front',
+                'national_id_back',
+                'passport',
+                'business_license',
+                'professional_certificate',
+                'insurance_certificate',
+                'supporting_document',
             ])],
             'file' => ['required', 'file', 'max:5120', 'mimes:jpg,jpeg,png,webp,pdf'],
         ]);
 
-        $path = $request->file('file')->store("provider-documents/{$provider->id}", 'local');
-        $singleSlot = in_array($validated['type'], ['id_front', 'id_back', 'selfie_with_id']);
+        $file = $request->file('file');
+        $path = $file->store("images/providers/documents/{$user->id}", 'public');
+
+        // Single-slot docs replace any existing
+        $singleSlot = in_array($validated['type'], [
+            'national_id_front', 'national_id_back', 'passport',
+        ], true);
 
         if ($singleSlot) {
-            $existing = $provider->documents()->where('type', $validated['type'])->get();
+            $existing = ProviderDocument::where('user_id', $user->id)
+                ->where('type', $validated['type'])
+                ->get();
             foreach ($existing as $doc) {
-                Storage::disk('local')->delete($doc->file_path);
+                Storage::disk('public')->delete($doc->file_path);
                 $doc->delete();
             }
         }
 
-        $document = $provider->documents()->create([
-            'type'          => $validated['type'],
-            'file_path'     => $path,
-            'original_name' => $request->file('file')->getClientOriginalName(),
-            'mime_type'     => $request->file('file')->getMimeType(),
-            'size_bytes'    => $request->file('file')->getSize(),
-            'status'        => 'pending',
+        // ✅ ONLY insert the columns that actually exist in the DB.
+        $document = ProviderDocument::create([
+            'user_id'   => $user->id,
+            'type'      => $validated['type'],
+            'file_path' => $path,
         ]);
 
         return back()
@@ -162,312 +173,270 @@ class NewApplicationController extends Controller
             ->with('documentId', $document->id);
     }
 
-    /**
-     * Delete an uploaded document.
-     */
     public function deleteDocument(ProviderDocument $document)
     {
-        abort_unless($document->provider->user_id === Auth::id(), 403);
+        abort_unless($document->user_id === Auth::id(), 403);
+
+        $profile = Auth::user()->providerProfile;
         abort_if(
-            in_array($document->provider->status, ['under_review', 'approved'], true),
+            $profile && in_array($profile->kyc_status, ['under_review', 'approved'], true),
             403,
             'Cannot modify a locked application.'
         );
 
-        Storage::disk('local')->delete($document->file_path);
+        Storage::disk('public')->delete($document->file_path);
         $document->delete();
 
         return back()->with('success', 'Document removed.');
     }
 
-    /**
-     * Submit the application for review.
-     * 🔔 HR (in-app) + provider (in-app + email).
-     */
+    /* ════════════════════════════════════════════════
+     |  SUBMIT
+     * ════════════════════════════════════════════════ */
+
     public function submit(Request $request)
     {
+        /** @var User $user */
         $user = Auth::user();
-        $provider = Provider::where('user_id', $user->id)->firstOrFail();
+        $profile = $user->providerProfile;
+        abort_unless($profile, 404);
 
         abort_if(
-            in_array($provider->status, ['under_review', 'approved'], true),
+            in_array($profile->kyc_status, ['under_review', 'approved'], true),
             403,
             'Your application has already been submitted.'
         );
 
-        if (! $provider->isReadyForSubmission()) {
+        if (! $this->isReadyForSubmission($user, $profile)) {
             return back()->withErrors([
-                'submit' => 'Please complete all required sections before submitting.',
+                'submit' => 'Please complete all required sections and upload both ID documents.',
             ]);
         }
 
-        $provider->update([
-            'status'           => 'under_review',
-            'submitted_at'     => now(),
-            'rejection_reason' => null,
-            'approved_at'      => null,
-            'reviewed_by'      => null,
+        $profile->update([
+            'kyc_status'           => 'under_review',
+            'kyc_rejection_reason' => null,
+            'verified_at'          => null,
+            'verified_by'          => null,
         ]);
 
-        // 🔔 1. Notify HR role (in-app) → links to provider management page
-        Notification::send([
-            'scope'       => 'role',
-            'target_role' => 'HR',
-            'title'       => 'New Provider Application',
-            'message'     => "{$user->name} submitted a provider application for review.",
-            'type'        => 'info',
-            'href'        => "provider-management/{$provider->id}",
-            'user_id'     => null,
-        ]);
-
-        // 🔔 2. In-app notification for the provider → links to their status page
-        Notification::send([
-            'scope'          => 'user',
-            'target_user_id' => $user->id,
-            'title'          => 'Application Submitted',
-            'message'        => "Your provider application has been submitted for review. We'll notify you within 24–48 hours.",
-            'type'           => 'info',
-            'href'           => 'new-applications/status',
-            'user_id'        => null,
-        ]);
-
-        // 📧 3. Email the provider
         try {
-            Mail::to($user->email)->send(new ApplicationSubmittedMail($provider, $user));
-        } catch (\Exception $e) {
-            Log::error('Failed to send provider application email: ' . $e->getMessage());
+            Notification::send([
+                'scope'       => 'role',
+                'target_role' => 'HR',
+                'title'       => 'New Provider Application',
+                'message'     => "{$user->display_name} submitted a provider application for review.",
+                'type'        => 'info',
+                'href'        => "provider-management/{$user->id}",
+                'user_id'     => null,
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('HR notification failed', ['error' => $e->getMessage()]);
+        }
+
+        try {
+            Notification::send([
+                'scope'          => 'user',
+                'target_user_id' => $user->id,
+                'title'          => 'Application Submitted',
+                'message'        => "Your provider application has been submitted. We'll review it within 24–48 hours.",
+                'type'           => 'info',
+                'href'           => 'new-applications/status',
+                'user_id'        => null,
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Provider notification failed', ['error' => $e->getMessage()]);
         }
 
         return redirect()->route('new-applications.status')
             ->with('success', 'Your application has been submitted for review.');
     }
 
-    /* ================================================================
-       HR / ADMIN ACTIONS
-       ================================================================ */
+    /* ════════════════════════════════════════════════
+     |  HR / ADMIN
+     * ════════════════════════════════════════════════ */
 
-    /**
-     * Approve a provider application (HR action).
-     * 🔔 Notifies the provider in-app + email.
-     */
-    public function approve(Request $request, Provider $provider)
+    public function approve(Request $request, ProviderProfile $profile)
     {
         abort_unless(
-            $provider->status === 'under_review',
+            $profile->kyc_status === 'under_review',
             422,
             'Only applications under review can be approved.'
         );
 
-        $provider->update([
-            'status'           => 'approved',
-            'approved_at'      => now(),
-            'reviewed_by'      => Auth::id(),
-            'rejection_reason' => null,
+        $profile->update([
+            'kyc_status'           => 'approved',
+            'verified_at'          => now(),
+            'verified_by'          => Auth::id(),
+            'kyc_rejection_reason' => null,
         ]);
 
-        $providerUser = $provider->user;
+        $providerUser = $profile->user;
 
-        // 🔔 In-app notification for the provider
-        Notification::send([
-            'scope'          => 'user',
-            'target_user_id' => $providerUser->id,
-            'title'          => 'Application Approved 🎉',
-            'message'        => 'Your provider application has been approved. You can now receive bookings!',
-            'type'           => 'info',
-            'href'           => 'new-applications/status',
-            'user_id'        => Auth::id(),
-        ]);
+        // ✅ No document status update — that column doesn't exist.
 
-        // 📧 Email the provider
         try {
-            Mail::to($providerUser->email)->send(
-                new ApplicationApprovedMail($provider, $providerUser)
-            );
-        } catch (\Exception $e) {
-            Log::error('Failed to send approval email: ' . $e->getMessage());
+            Notification::send([
+                'scope'          => 'user',
+                'target_user_id' => $providerUser->id,
+                'title'          => 'Application Approved 🎉',
+                'message'        => 'Your provider application has been approved. You can now receive bookings!',
+                'type'           => 'success',
+                'href'           => 'new-applications/status',
+                'user_id'        => Auth::id(),
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Approval notification failed', ['error' => $e->getMessage()]);
         }
 
         return back()->with('success', 'Application approved and provider notified.');
     }
 
-    /**
-     * Reject a provider application (HR action).
-     * 🔔 Notifies the provider in-app + email.
-     */
-    public function reject(Request $request, Provider $provider)
+    public function reject(Request $request, ProviderProfile $profile)
     {
         $data = $request->validate([
             'rejection_reason' => ['required', 'string', 'min:10', 'max:2000'],
         ]);
 
         abort_unless(
-            in_array($provider->status, ['pending', 'under_review'], true),
+            in_array($profile->kyc_status, ['pending', 'under_review'], true),
             422,
             'Only pending or under-review applications can be rejected.'
         );
 
-        $provider->update([
-            'status'           => 'rejected',
-            'rejection_reason' => $data['rejection_reason'],
-            'reviewed_by'      => Auth::id(),
-            'approved_at'      => null,
+        $profile->update([
+            'kyc_status'           => 'rejected',
+            'kyc_rejection_reason' => $data['rejection_reason'],
+            'verified_by'          => Auth::id(),
+            'verified_at'          => null,
         ]);
 
-        $providerUser = $provider->user;
+        $providerUser = $profile->user;
 
-        // 🔔 In-app notification for the provider
-        Notification::send([
-            'scope'          => 'user',
-            'target_user_id' => $providerUser->id,
-            'title'          => 'Application Rejected',
-            'message'        => 'Your provider application was rejected. Please review the reason and resubmit.',
-            'type'           => 'info',
-            'href'           => 'new-applications/status',
-            'user_id'        => Auth::id(),
-        ]);
-
-        // 📧 Email the provider
         try {
-            Mail::to($providerUser->email)->send(
-                new ApplicationRejectedMail($provider, $providerUser, $data['rejection_reason'])
-            );
-        } catch (\Exception $e) {
-            Log::error('Failed to send rejection email: ' . $e->getMessage());
+            Notification::send([
+                'scope'          => 'user',
+                'target_user_id' => $providerUser->id,
+                'title'          => 'Application Rejected',
+                'message'        => 'Your provider application was rejected. Please review the reason and resubmit.',
+                'type'           => 'warning',
+                'href'           => 'new-applications/status',
+                'user_id'        => Auth::id(),
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Rejection notification failed', ['error' => $e->getMessage()]);
         }
 
         return back()->with('success', 'Application rejected and provider notified.');
     }
 
-    /* ================================================================
-       STEP HANDLERS
-       ================================================================ */
+    /* ════════════════════════════════════════════════
+     |  STEP HANDLERS
+     * ════════════════════════════════════════════════ */
 
-    private function saveStep1Account(Provider $provider, array $data): void
+    private function saveStep1Account(User $user, array $data): void
     {
-        $provider->user->update(['name' => $data['full_name']]);
-    }
-
-    private function saveStep2Identity(Provider $provider, array $data): void
-    {
-        $provider->update([
-            'id_type'       => $data['id_type'],
-            'id_number'     => $data['id_number'],
-            'date_of_birth' => $data['date_of_birth'],
-            'gender'        => $data['gender'] ?? null,
-            'address_line'  => $data['address_line'],
-            'sub_city'      => $data['sub_city'],
-            'woreda'        => $data['woreda'],
-            'city'          => $data['city'],
+        $user->update([
+            'full_name' => $data['full_name'],
+            'phone'     => $data['phone'] ?? $user->phone,
         ]);
     }
 
-    private function saveStep3Service(Provider $provider, array $data): void
+    private function saveStep2Identity(User $user, array $data): void
     {
-        $provider->update([
-            'service_id'          => $data['service_id'],
-            'years_of_experience' => $data['years_of_experience'],
-            'bio'                 => $data['bio'],
-            'languages_spoken'    => $data['languages_spoken'] ?? [],
-            'tools_available'     => (bool) ($data['tools_available'] ?? false),
-            'travel_ready'        => (bool) ($data['travel_ready'] ?? false),
+        $user->update([
+            'fayda_number'   => $data['fayda_number'],
+            'address'        => $data['address'],
+            'address_region' => $data['address_region'],
+            'address_city'   => $data['address_city'],
+            'address_woreda' => $data['address_woreda'],
+            'address_kebele' => $data['address_kebele'] ?? null,
         ]);
     }
 
-    private function saveStep4Area(Provider $provider, array $data): void
+    private function saveStep3Service(ProviderProfile $profile, array $data): void
     {
-        $provider->update([
-            'service_radius_km'        => $data['service_radius_km'],
-            'working_days'             => $data['working_days'] ?? [],
-            'working_hours_start'      => $data['working_hours_start'],
-            'working_hours_end'        => $data['working_hours_end'],
-            'accepts_instant_bookings' => (bool) ($data['accepts_instant_bookings'] ?? true),
-            'max_jobs_per_day'         => $data['max_jobs_per_day'] ?? 5,
+        $profile->update([
+            'service_item_ids' => $data['service_item_ids'],
+            'years_experience' => $this->yearsToInt($data['years_of_experience']),
+            'bio'              => $data['bio'],
+            'service_location' => $data['service_location'] ?? $profile->user?->address,
+            'company_type'     => $data['company_type'] ?? 'self_employed',
+            'company_name'     => $data['company_name'] ?? null,
         ]);
     }
 
-    private function saveStep5Pricing(Provider $provider, array $data): void
+    private function saveStep4Area(ProviderProfile $profile, array $data): void
     {
-        $provider->update([
-            'pricing_model'     => $data['pricing_model'],
-            'hourly_rate'       => $data['pricing_model'] === 'hourly' ? $data['hourly_rate'] : null,
-            'minimum_job_price' => $data['pricing_model'] === 'per-job' ? $data['minimum_job_price'] : null,
+        $profile->update([
+            'service_radius_km'   => $data['service_radius_km'],
+            'working_days'        => $data['working_days'],
+            'working_hours_start' => $data['working_hours_start'],
+            'working_hours_end'   => $data['working_hours_end'],
         ]);
     }
 
-    private function saveStep6Payment(Provider $provider, array $data): void
+    private function saveStep5Pricing(ProviderProfile $profile, array $data): void
     {
-        $provider->paymentMethods()->update(['is_primary' => false]);
-
-        $provider->paymentMethods()->create([
-            'method'         => $data['payment_method'],
-            'account_name'   => $data['payment_account_name'],
-            'account_number' => $data['payment_account_number'],
-            'bank_name'      => $data['bank_name'] ?? null,
-            'tin_number'     => $data['tin_number'] ?? null,
-            'is_primary'     => true,
+        $profile->update([
+            'service_pricing' => $data['service_pricing'],
         ]);
     }
 
-    private function saveStep7Consents(Provider $provider, array $data): void
+    private function saveStep6Payment(User $user, array $data): void
     {
-        $now = now();
-        $provider->update([
-            'accepted_terms_at'            => $now,
-            'accepted_privacy_at'          => $now,
-            'accepted_guidelines_at'       => $now,
-            'accepted_commission_at'       => $now,
-            'accepted_wallet_threshold_at' => $now,
-            'background_check_consent_at'  => $now,
+        $user->update([
+            'phone' => $data['phone'],
         ]);
     }
 
-    /* ================================================================
-       VALIDATION RULES PER STEP
-       ================================================================ */
+    private function saveStep7Consents(ProviderProfile $profile, array $data): void
+    {
+        // No-op — consents are only validated, not stored.
+    }
+
+    /* ════════════════════════════════════════════════
+     |  VALIDATION PER STEP
+     * ════════════════════════════════════════════════ */
 
     private function rulesForStep(int $step): array
     {
         return match ($step) {
-            1 => ['full_name' => ['required', 'string', 'min:2', 'max:120']],
+            1 => [
+                'full_name' => ['required', 'string', 'min:2', 'max:120'],
+                'phone'     => ['nullable', 'string', 'max:20'],
+            ],
             2 => [
-                'id_type'       => ['required', Rule::in(['kebele', 'passport', 'drivers_license', 'residence_permit'])],
-                'id_number'     => ['required', 'string', 'max:50'],
-                'date_of_birth' => ['required', 'date', 'before:-18 years'],
-                'gender'        => ['nullable', Rule::in(['male', 'female', 'prefer_not_to_say'])],
-                'address_line'  => ['required', 'string', 'max:200'],
-                'sub_city'      => ['required', 'string', 'max:100'],
-                'woreda'        => ['required', 'string', 'max:100'],
-                'city'          => ['required', 'string', 'max:100'],
+                'fayda_number'   => ['required', 'string', 'max:50'],
+                'address'        => ['required', 'string', 'max:200'],
+                'address_region' => ['required', 'string', 'max:100'],
+                'address_city'   => ['required', 'string', 'max:100'],
+                'address_woreda' => ['required', 'string', 'max:100'],
+                'address_kebele' => ['nullable', 'string', 'max:100'],
             ],
             3 => [
-                'service_id'          => ['required', 'exists:services,id'],
+                'service_item_ids'    => ['required', 'array', 'min:1'],
+                'service_item_ids.*'  => ['string', 'max:100'],
                 'years_of_experience' => ['required', Rule::in(['less1', '1-2', '3-5', '5-10', '10+'])],
-                'bio'                 => ['required', 'string', 'min:30', 'max:1000'],
-                'languages_spoken'    => ['required', 'array', 'min:1'],
-                'languages_spoken.*'  => ['string', 'max:50'],
-                'tools_available'     => ['boolean'],
-                'travel_ready'        => ['boolean'],
+                'bio'                 => ['required', 'string', 'min:30', 'max:2000'],
+                'service_location'    => ['nullable', 'string', 'max:255'],
+                'company_type'        => ['nullable', Rule::in(['self_employed', 'organization'])],
+                'company_name'        => ['nullable', 'string', 'max:200'],
             ],
             4 => [
-                'service_radius_km'        => ['required', 'integer', 'min:1', 'max:100'],
-                'working_days'             => ['required', 'array', 'min:1'],
-                'working_days.*'           => ['string', Rule::in(['mon','tue','wed','thu','fri','sat','sun'])],
-                'working_hours_start'      => ['required', 'date_format:H:i'],
-                'working_hours_end'        => ['required', 'date_format:H:i', 'after:working_hours_start'],
-                'accepts_instant_bookings' => ['boolean'],
-                'max_jobs_per_day'         => ['nullable', 'integer', 'min:1', 'max:20'],
+                'service_radius_km'   => ['required', 'integer', 'min:1', 'max:200'],
+                'working_days'        => ['required', 'array', 'min:1'],
+                'working_days.*'      => ['string', Rule::in(['monday','tuesday','wednesday','thursday','friday','saturday','sunday'])],
+                'working_hours_start' => ['required', 'date_format:H:i'],
+                'working_hours_end'   => ['required', 'date_format:H:i', 'after:working_hours_start'],
             ],
             5 => [
-                'pricing_model'     => ['required', Rule::in(['hourly', 'per-job', 'quote'])],
-                'hourly_rate'       => ['required_if:pricing_model,hourly', 'nullable', 'integer', 'min:50', 'max:5000'],
-                'minimum_job_price' => ['required_if:pricing_model,per-job', 'nullable', 'integer', 'min:100', 'max:100000'],
+                'service_pricing'                   => ['required', 'array', 'min:1'],
+                'service_pricing.*.service_item_id' => ['required', 'string', 'max:100'],
+                'service_pricing.*.price_etb'       => ['required', 'numeric', 'min:1', 'max:1000000'],
             ],
             6 => [
-                'payment_method'         => ['required', Rule::in(['telebirr', 'cbebirr', 'mpesa', 'bank'])],
-                'payment_account_name'   => ['required', 'string', 'max:200'],
-                'payment_account_number' => ['required', 'string', 'max:100'],
-                'bank_name'              => ['required_if:payment_method,bank', 'nullable', 'string', 'max:200'],
-                'tin_number'             => ['nullable', 'string', 'max:50'],
+                'phone' => ['required', 'string', 'min:9', 'max:20'],
             ],
             7 => [
                 'accept_terms'             => ['accepted'],
@@ -481,109 +450,124 @@ class NewApplicationController extends Controller
         };
     }
 
-    /* ================================================================
-       HELPERS
-       ================================================================ */
+    /* ════════════════════════════════════════════════
+     |  TRANSFORMERS
+     * ════════════════════════════════════════════════ */
 
-    private function computeResumeStep(Provider $provider): int
+    private function transformUser(User $u): array
     {
-        if (empty($provider->id_type))          return 2;
-        if (empty($provider->service_id))       return 3;
-        if (empty($provider->sub_city))         return 4;
-        if (empty($provider->pricing_model))    return 5;
-        if (! $provider->primaryPaymentMethod)  return 6;
-        if (! $provider->accepted_terms_at)     return 7;
+        return [
+            'id'             => $u->id,
+            'display_name'   => $u->display_name,
+            'email'          => $u->email,
+            'phone'          => $u->phone,
+            'fayda_number'   => $u->fayda_number,
+            'address'        => $u->address,
+            'address_region' => $u->address_region,
+            'address_city'   => $u->address_city,
+            'address_woreda' => $u->address_woreda,
+            'address_kebele' => $u->address_kebele,
+        ];
+    }
+
+    private function transformProfile(ProviderProfile $p): array
+    {
+        return [
+            'id'                   => $p->id,
+            'slug'                 => $p->slug,
+            'username'             => $p->username,
+            'kyc_status'           => $p->kyc_status ?? 'pending',
+            'kyc_rejection_reason' => $p->kyc_rejection_reason,
+            'verified_at'          => $p->verified_at?->toIso8601String(),
+            'is_verified_badge'    => (bool) $p->is_verified_badge,
+
+            'bio'              => $p->bio,
+            'years_experience' => $p->years_experience,
+            'service_location' => $p->service_location,
+            'company_type'     => $p->company_type ?? 'self_employed',
+            'company_name'     => $p->company_name,
+            'service_item_ids' => $p->normalizedServiceItemIds(),
+            'service_pricing'  => $p->normalizedServicePricing(),
+
+            'service_radius_km'   => (float) ($p->service_radius_km ?? 15),
+            'working_days'        => $p->normalizedWorkingDays(),
+            'working_hours_start' => $p->working_hours_start ?? '08:00',
+            'working_hours_end'   => $p->working_hours_end ?? '18:00',
+
+            'documents' => $p->documents()->get()->map(fn (ProviderDocument $d) => [
+                'id'            => $d->id,
+                'type'          => $d->type,
+                'original_name' => $d->original_name,   // accessor
+                'status'        => $d->status,          // accessor → 'pending'
+                'size'          => 0,
+                'size_human'    => $d->size_human,      // accessor
+            ])->values()->all(),
+        ];
+    }
+
+    private function computeResumeStep(User $user, ProviderProfile $profile): int
+    {
+        if (empty($user->full_name))                              return 1;
+        if (empty($user->fayda_number) || empty($user->address))  return 2;
+        if (empty($profile->service_item_ids) || empty($profile->bio)) return 3;
+        if (empty($profile->working_days))                        return 4;
+        if (empty($profile->service_pricing))                     return 5;
+        if (empty($user->phone))                                  return 6;
         return 7;
     }
 
-    private function transformProvider(Provider $provider): array
+    private function isReadyForSubmission(User $user, ProviderProfile $profile): bool
     {
-        return [
-            'id'                 => $provider->id,
-            'status'             => $provider->status,
-            'rejection_reason'   => $provider->rejection_reason,
-            'submitted_at'       => $provider->submitted_at?->toIso8601String(),
-            'approved_at'        => $provider->approved_at?->toIso8601String(),
+        $required = ['national_id_front', 'national_id_back'];
+        $have = ProviderDocument::where('user_id', $user->id)
+            ->whereIn('type', $required)
+            ->pluck('type')
+            ->unique()
+            ->all();
 
-            'id_type'            => $provider->id_type,
-            'id_number'          => $provider->id_number,
-            'date_of_birth'      => $provider->date_of_birth?->toDateString(),
-            'gender'             => $provider->gender,
-            'address_line'       => $provider->address_line,
-            'sub_city'           => $provider->sub_city,
-            'woreda'             => $provider->woreda,
-            'city'               => $provider->city,
+        return empty(array_diff($required, $have))
+            && ! empty($user->fayda_number)
+            && ! empty($profile->service_item_ids)
+            && ! empty($profile->service_pricing)
+            && ! empty($profile->bio)
+            && ! empty($profile->working_days);
+    }
 
-            'service_id'         => $provider->service_id,
-            'years_of_experience'=> $provider->years_of_experience,
-            'bio'                => $provider->bio,
-            'languages_spoken'   => $provider->languages_spoken ?? [],
-            'tools_available'    => (bool) $provider->tools_available,
-            'travel_ready'       => (bool) $provider->travel_ready,
-
-            'pricing_model'      => $provider->pricing_model,
-            'hourly_rate'        => $provider->hourly_rate,
-            'minimum_job_price'  => $provider->minimum_job_price,
-
-            'service_radius_km'        => $provider->service_radius_km,
-            'working_days'             => $provider->working_days ?? [],
-            'working_hours_start'      => $provider->working_hours_start,
-            'working_hours_end'        => $provider->working_hours_end,
-            'accepts_instant_bookings' => (bool) $provider->accepts_instant_bookings,
-            'max_jobs_per_day'         => $provider->max_jobs_per_day,
-
-            'documents' => $provider->documents->map(fn ($d) => [
-                'id'            => $d->id,
-                'type'          => $d->type,
-                'original_name' => $d->original_name,
-                'status'        => $d->status,
-                'size'          => $d->size_bytes,
-            ])->values()->all(),
-
-            'payment_method' => $provider->primaryPaymentMethod ? [
-                'method'         => $provider->primaryPaymentMethod->method,
-                'account_name'   => $provider->primaryPaymentMethod->account_name,
-                'account_number' => $provider->primaryPaymentMethod->account_number,
-                'bank_name'      => $provider->primaryPaymentMethod->bank_name,
-            ] : null,
-
-            'consents' => [
-                'terms'            => (bool) $provider->accepted_terms_at,
-                'privacy'          => (bool) $provider->accepted_privacy_at,
-                'guidelines'       => (bool) $provider->accepted_guidelines_at,
-                'commission'       => (bool) $provider->accepted_commission_at,
-                'wallet_threshold' => (bool) $provider->accepted_wallet_threshold_at,
-                'background_check' => (bool) $provider->background_check_consent_at,
-            ],
-        ];
+    private function yearsToInt(string $band): int
+    {
+        return match ($band) {
+            'less1' => 0,
+            '1-2'   => 2,
+            '3-5'   => 4,
+            '5-10'  => 7,
+            '10+'   => 12,
+            default => 0,
+        };
     }
 
     private function getServicesGroupedByCategory(): array
     {
-        return ServiceCategory::with(['services' => function ($q) {
-                $q->where('status', true)->orderBy('sort_order')->orderBy('title');
-            }])
-            ->orderBy('name')
-            ->get(['id', 'name', 'slug'])
-            ->map(fn ($cat) => [
-                'id'       => $cat->id,
-                'name'     => $cat->name,
-                'slug'     => $cat->slug,
-                'services' => $cat->services->map(fn ($s) => [
-                    'id'         => $s->id,
-                    'title'      => $s->title,
-                    'slug'       => $s->slug,
-                    'price'      => $s->price,
-                    'price_type' => $s->price_type,
+        return ServiceCategory::query()
+            ->visible()
+            ->root()
+            ->ordered()
+            ->with(['children' => fn ($q) => $q->visible()->ordered()])
+            ->get()
+            ->map(fn ($c) => [
+                'id'       => $c->id,
+                'name'     => $c->name,
+                'slug'     => $c->slug,
+                'services' => $c->children->map(fn ($s) => [
+                    'id'    => $s->id,
+                    'title' => $s->name,
+                    'slug'  => $s->slug,
+                    'price' => null,
                 ])->values()->all(),
             ])
             ->values()
             ->all();
     }
 
-    /**
-     * 🗺️ Ethiopian locations — structured: city => [subCities]
-     */
     private function getEthiopianLocations(): array
     {
         return [
@@ -592,20 +576,13 @@ class NewApplicationController extends Controller
                 'Kirkos', 'Kolfe Keranio', 'Lideta', 'Nifas Silk-Lafto',
                 'Yeka', 'Lemi Kura',
             ],
-            'Adama' => ['Adaama', 'Bole', 'Dembel', 'Franko', 'Wonji'],
-            'Bahir Dar' => ['Belay Zeleke', 'Fasilo', 'Gish Abay', 'Tana', 'Zenzelima'],
-            'Dire Dawa' => ['Ashewa', 'Biyo Awale', 'Debech', 'Ganda Gara', 'Legehare'],
-            'Gondar' => ['Arada', 'Fasil', 'Janamora', 'Maraki', 'Samuna Ber'],
-            'Hawassa' => ['Addis Ketema', 'Bahile Adarash', 'Hayk Dar', 'Mehal Ketema', 'Tabor'],
-            'Jimma' => ['Bishishe', 'Bosa Addis', 'Hermata', 'Mendera', 'Sokoru'],
-            'Mekelle' => ['Adi Haqi', 'Ayder', 'Hadnet', 'Hawelti', 'Kedamay Weyane'],
-            'Dessie' => ['Buanbuawuha', 'Ginbot 20', 'Menaharia', 'Segno Gebeya'],
-            'Jijiga' => ['Aweday', 'Fafan', 'Kebribeyah', 'Suldan'],
-            'Shashamane' => ['Alelu', 'Kuyera', 'Sheshamane', 'Wondo'],
-            'Bishoftu' => ['Bishoftu', 'Chelekleka', 'Hora', 'Koka'],
-            'Arba Minch' => ['Abaya', 'Chamo', 'Kulfo', 'Sikela'],
-            'Harar' => ['Amir Nur', 'Abadir', 'Jugol', 'Shenkor'],
-            'Sodo' => ['Bosa', 'Damot', 'Sodo', 'Wolaita'],
+            'Adama'      => ['Adaama', 'Bole', 'Dembel', 'Franko', 'Wonji'],
+            'Bahir Dar'  => ['Belay Zeleke', 'Fasilo', 'Gish Abay', 'Tana', 'Zenzelima'],
+            'Dire Dawa'  => ['Ashewa', 'Biyo Awale', 'Debech', 'Ganda Gara', 'Legehare'],
+            'Gondar'     => ['Arada', 'Fasil', 'Janamora', 'Maraki', 'Samuna Ber'],
+            'Hawassa'    => ['Addis Ketema', 'Bahile Adarash', 'Hayk Dar', 'Mehal Ketema', 'Tabor'],
+            'Jimma'      => ['Bishishe', 'Bosa Addis', 'Hermata', 'Mendera', 'Sokoru'],
+            'Mekelle'    => ['Adi Haqi', 'Ayder', 'Hadnet', 'Hawelti', 'Kedamay Weyane'],
         ];
     }
 }

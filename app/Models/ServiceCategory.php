@@ -4,26 +4,28 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Str;
 
 class ServiceCategory extends Model
 {
-    use HasFactory, SoftDeletes;
+    use HasFactory;
 
     protected $fillable = [
+        'parent_id',
         'name',
         'slug',
+        'icon',
+        'emoji',
         'description',
-        'image',
         'sort_order',
-        'status',
+        'is_visible',
     ];
 
     protected $casts = [
-        'status'     => 'boolean',
         'sort_order' => 'integer',
+        'is_visible' => 'boolean',
     ];
 
     protected static function booted(): void
@@ -40,31 +42,55 @@ class ServiceCategory extends Model
             }
         });
 
-        static::deleting(function (self $model) {
-            if ($model->isForceDeleting()) {
-                $model->services()->forceDelete();
-            } else {
-                $model->services()->delete();
-            }
+        static::saved(function () {
+            cache()->forget('service_categories.shared');
         });
 
-        static::restoring(function (self $model) {
-            $model->services()->onlyTrashed()->restore();
+        static::deleted(function () {
+            cache()->forget('service_categories.shared');
         });
     }
 
-    /* ---------------- Relationships ---------------- */
+    /* ══════════════════════════════════════════════════════════════
+       Relationships
+       ══════════════════════════════════════════════════════════════ */
 
-    public function services(): HasMany
+    public function parent(): BelongsTo
     {
-        return $this->hasMany(Service::class);
+        return $this->belongsTo(self::class, 'parent_id');
     }
 
-    /* ---------------- Scopes ---------------- */
+    public function children(): HasMany
+    {
+        return $this->hasMany(self::class, 'parent_id');
+    }
+
+    /**
+     * Provider-owned services that belong to this category.
+     * FK: provider_custom_services.category_id → service_categories.id
+     */
+    public function providerServices(): HasMany
+    {
+        return $this->hasMany(ProviderCustomService::class, 'category_id', 'id');
+    }
+
+    /* ══════════════════════════════════════════════════════════════
+       Scopes
+       ══════════════════════════════════════════════════════════════ */
 
     public function scopeActive($query)
     {
-        return $query->where('status', true);
+        return $query->where('is_visible', true);
+    }
+
+    public function scopeVisible($query)
+    {
+        return $query->where('is_visible', true);
+    }
+
+    public function scopeRoot($query)
+    {
+        return $query->whereNull('parent_id');
     }
 
     public function scopeOrdered($query)
@@ -72,53 +98,60 @@ class ServiceCategory extends Model
         return $query->orderBy('sort_order')->orderBy('name');
     }
 
-    /* ---------------- Helpers ---------------- */
+    /* ══════════════════════════════════════════════════════════════
+       Helpers
+       ══════════════════════════════════════════════════════════════ */
 
-    /**
-     * Full public URL for the category image.
-     *
-     * DB stores:  service-categories/xxx.jpg
-     * Disk:       storage/app/public/admin/service-categories/xxx.jpg
-     * Public URL: /storage/admin/service-categories/xxx.jpg
-     */
-public function imageUrl(): ?string
-{
-    if (! $this->image) {
-        return null;
+    public function iconUrl(): ?string
+    {
+        if (! $this->icon) {
+            return null;
+        }
+
+        return str_starts_with($this->icon, 'http')
+            ? $this->icon
+            : asset('storage/' . $this->icon);
     }
 
-    if (str_starts_with($this->image, 'http')) {
-        return $this->image;
-    }
-
-    return asset('storage/admin/' . $this->image);
-}
-    /* ---------------- Frontend Shape ---------------- */
+    /* ══════════════════════════════════════════════════════════════
+       Frontend shape (public site)
+       ══════════════════════════════════════════════════════════════ */
 
     public function toFrontendArray(): array
     {
         return [
-            'id'          => $this->id,
-            'slug'        => $this->slug,
-            'name'        => $this->name,
-            'description' => $this->description ?? '',
-            'image'       => $this->imageUrl(),
-            'sort_order'  => (int) $this->sort_order,
-            'status'      => (bool) $this->status,
+            'id'            => $this->id,
+            'slug'          => $this->slug,
+            'name'          => $this->name,
+            'icon'          => $this->iconUrl(),
+            'emoji'         => $this->emoji,
+            'description'   => $this->description ?? '',
+            'parent_id'     => $this->parent_id,
+            'sort_order'    => (int) $this->sort_order,
+            'service_count' => $this->providerServices()
+                ->where('is_active', true)
+                ->count(),
         ];
     }
+
+    /* ══════════════════════════════════════════════════════════════
+       Admin shape
+       ══════════════════════════════════════════════════════════════ */
 
     public function toAdminArray(): array
     {
         return [
             'id'          => $this->id,
+            'parent_id'   => $this->parent_id,
+            'parent'      => $this->parent?->only(['id', 'name']),
             'name'        => $this->name,
             'slug'        => $this->slug,
+            'icon'        => $this->icon,
+            'icon_url'    => $this->iconUrl(),
+            'emoji'       => $this->emoji,
             'description' => $this->description ?? '',
-            'image'       => $this->image,
-            'image_url'   => $this->imageUrl(),
             'sort_order'  => (int) $this->sort_order,
-            'status'      => (bool) $this->status,
+            'is_visible'  => (bool) $this->is_visible,
             'created_at'  => $this->created_at?->toIso8601String(),
         ];
     }

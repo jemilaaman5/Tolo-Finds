@@ -13,33 +13,115 @@ import {
 import { dashboard } from '@/routes';
 import { type NavItem } from '@/types';
 import { Link, usePage } from '@inertiajs/react';
-import { BookOpen, Folder, LayoutGrid, Users,ClipboardList, PlusCircle, Wrench, Briefcase, FilePlus2, FileText, HistoryIcon, MegaphoneIcon, UserCog2Icon, MailIcon, BuildingIcon } from 'lucide-react';
+import {
+    BookOpen, Folder, LayoutGrid, Users, CalendarClock, Newspaper, Receipt,
+    Siren, ClipboardList, Headphones, FolderKanban, Wallet, TrendingUp,
+    BarChart3, PlusCircle, Wrench, Briefcase, FilePlus2, FileText,
+    HistoryIcon, MegaphoneIcon, Building2, UserCog2Icon, UserSearch, MailIcon, BuildingIcon,
+} from 'lucide-react';
 import AppLogo from './app-logo';
 
-// Define a type that includes an optional permission string
 interface ProtectedNavItem extends NavItem {
     permission?: string;
 }
 
-
 const mainNavItems: ProtectedNavItem[] = [
+    /* ─── System ─── */
     {
         title: 'Dashboard',
         href: '/dashboard',
         icon: LayoutGrid,
-        // No permission — every authenticated user sees it
+        // no permission — every authenticated user
     },
     {
-        title: 'New Applications',
-        href: '/new-applications',
-        icon: FilePlus2,
-        permission: 'view new applications',
+        title: 'Analytics',
+        href: '/analytics',
+        icon: BarChart3,
+        permission: 'view analytics',
+    },
+
+
+    /* ─── Jobs & orders ─── */
+    {
+        title: 'All Jobs',
+        href: '/all-jobs',
+        icon: Briefcase,
+        permission: 'view all jobs',
+    },
+
+    {
+    title: 'Vacancy Applications',
+    href: '/vacancy-applications',
+    icon: UserSearch,
+   permission: 'manage vacancies', 
+},
+
+
+
+    /* ─── Money ─── */
+    {
+        title: 'Tolo Revenue',
+        href: '/tolo-revenue',
+        icon: TrendingUp,
+        permission: 'view tolo revenue',
     },
     {
-        title: 'Corporate Onboarding',
-        href: '/client-onboarding',
-        icon: BuildingIcon,
-        permission: 'manage client onboarding',
+        title: 'Provider Payout',
+        href: '/provider-payouts',
+        icon: Wallet,
+        permission: 'manage provider payouts',
+    },
+    {
+        title: 'Wallet Top-up',
+        href: '/wallet-topups',
+        icon: PlusCircle,
+        permission: 'manage wallet topups',
+    },
+    {
+        title: 'View All Transactions',
+        href: '/transactions',
+        icon: Receipt,
+        permission: 'view transactions',
+    },
+    {
+        title: 'Subscription Payments',
+        href: '/subscription-payments',
+        icon: CalendarClock,
+        permission: 'manage subscription payments',
+    },
+
+    /* ─── Support & trust ─── */
+    {
+        title: 'Customer Support',
+        href: '/customer-support',
+        icon: Headphones,
+        permission: 'manage customer support',
+    },
+    {
+        title: 'Emergency Incidents',
+        href: '/emergency-incidents',
+        icon: Siren,
+        permission: 'manage emergency incidents',
+    },
+    {
+        title: 'Contact Messages',
+        href: '/contact-messages',
+        icon: MailIcon,
+        permission: 'view contact messages',
+    },
+
+    /* ─── Content ─── */
+    {
+        title: 'Portfolio Management',
+        href: '/portfolio-management',
+        icon: FolderKanban,
+        permission: 'manage portfolio',
+    },
+    {
+        title: 'TOLO News',
+        href: '/tolo-news',
+        icon: Newspaper,
+        permission: 'manage tolo news',
     },
     {
         title: 'Blog Management',
@@ -48,28 +130,18 @@ const mainNavItems: ProtectedNavItem[] = [
         permission: 'manage blog',
     },
     {
-        title: 'Service Management',
-        href: '/service-management',
-        icon: Briefcase,
-        permission: 'manage services',
+        title: 'Advertisement',
+        href: '/advertisement',
+        icon: MegaphoneIcon,
+        permission: 'manage advertisements',
     },
+
+    /* ─── People ─── */
     {
-        title: 'New Request',
-        href: '/new-request',
-        icon: PlusCircle,
-        permission: 'manage service requests',
-    },
-    {
-        title: 'Service Request',
-        href: '/service-request',
-        icon: Wrench,
-        permission: 'create service request',
-    },
-    {
-        title: 'Client Management',
-        href: '/client-management',
-        icon: Users,
-        permission: 'manage clients',
+        title: 'New Applications',
+        href: '/new-applications',
+        icon: FilePlus2,
+        permission: 'view new applications',
     },
     {
         title: 'Provider Management',
@@ -78,35 +150,37 @@ const mainNavItems: ProtectedNavItem[] = [
         permission: 'manage providers',
     },
     {
-        title: 'Advertisement',
-        href: '/advertisement',
-        icon: MegaphoneIcon,
-        permission: 'manage advertisements',
+        title: 'Client Management',
+        href: '/client-management',
+        icon: Users,
+        permission: 'manage clients',
     },
     {
-        title: 'Contact Messages',
-        href: '/contact-messages',
-        icon: MailIcon,
-        permission: 'view contact messages',
+        title: 'Corporate Onboarding',
+        href: '/client-onboarding',
+        icon: BuildingIcon,
+        permission: 'manage client onboarding',
     },
+{
+    title: 'Service Requests',
+    href: '/service-request',
+    icon: Wrench,
+    permission: 'service requests', 
+},
     {
-        title: 'Reports',
-        href: '/reports',
-        icon: ClipboardList,
-        permission: 'view reports',
+        title: 'Service Management',
+        href: '/provider-services',
+        icon: Briefcase,
+        permission: 'manage services',
     },
 ];
 
-const footerNavItems: NavItem[] = [
-
-];
+const footerNavItems: NavItem[] = [];
 
 export function AppSidebar() {
-    // Get the shared auth data from Inertia
     const { auth } = usePage().props as any;
-    const permissions = auth.user?.permissions || [];
+    const permissions: string[] = auth?.user?.permissions ?? [];
 
-    // Filter items based on user permissions
     const filteredNavItems = mainNavItems.filter((item) => {
         if (!item.permission) return true;
         return permissions.includes(item.permission);

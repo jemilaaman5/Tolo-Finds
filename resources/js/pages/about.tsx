@@ -22,8 +22,7 @@ export default function About() {
             <p className="mt-4 text-tolo-text-muted leading-relaxed">
               TOLO Finds exists to make finding reliable local help effortless. We verify every
               provider, standardize pricing, and give customers the confidence to book in
-              seconds. Headquartered in Bole, Addis Ababa, we serve customers and providers
-              across all of Ethiopia.
+              seconds. Headquartered in Bole, Addis Ababa, we serve customers and providers across Addis Ababa, with more Ethiopian cities coming soon.
             </p>
             <p className="mt-4 text-tolo-text-muted leading-relaxed">
               From beauty and home care to repair, cleaning, logistics, and education — our
@@ -47,8 +46,8 @@ export default function About() {
           </div>
 
           <div className="grid grid-cols-2 gap-4">
-            <StatCard value="12" label="Service Categories" />
-            <StatCard value="500+" label="Verified Providers" />
+            <StatCard value="8" label="Service Categories" />
+            <StatCard value="15+" label="Verified Providers" />
             <StatCard value="4.8" label="Average Rating" />
             <StatCard value="24/7" label="Call Center 4141" />
           </div>
@@ -71,7 +70,6 @@ export default function About() {
           </p>
         </div>
       </Section>
-
       {/* MISSION */}
       <Section>
         <div className="max-w-4xl">
@@ -82,7 +80,7 @@ export default function About() {
             Simplify access to reliable professional services.
           </h2>
           <p className="mt-5 text-lg text-tolo-text-muted leading-relaxed">
-            TOLO Finds's mission is to connect customers with verified service providers through
+            TOLO Finds mission is to connect customers with verified service providers through
             secure digital technology. This mission is built on a set of operating principles we
             hold ourselves to every day:
           </p>

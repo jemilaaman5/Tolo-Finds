@@ -3,17 +3,20 @@
 namespace App\Http\Controllers;
 
 use App\Models\ContactSubmission;
-use App\Models\Notification;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class ContactController extends Controller
 {
+    /* ─────────── Show the public contact form ─────────── */
+
     public function show(): Response
     {
         return Inertia::render('contact');
     }
+
+    /* ─────────── Store a new submission ─────────── */
 
     public function store(Request $request)
     {
@@ -35,7 +38,7 @@ class ContactController extends Controller
             'agree.accepted'   => 'You must agree to the Terms of Service and Privacy Policy.',
         ]);
 
-        $submission = ContactSubmission::create([
+        ContactSubmission::create([
             'name'       => $data['name'],
             'email'      => $data['email'],
             'phone'      => $data['phone'] ?? null,
@@ -45,17 +48,6 @@ class ContactController extends Controller
             'status'     => 'new',
             'is_read'    => false,
             'replied_at' => null,
-        ]);
-
-        // 👇 Use 'info' — the only type your ENUM currently allows
-        Notification::send([
-            'scope'       => 'role',
-            'target_role' => 'Support',
-            'title'       => 'New Contact Message',
-            'message'     => "{$submission->name} sent: {$submission->subject}",
-            'type'        => 'info',
-            'href'        => "/contact-messages/{$submission->id}",
-            'user_id'     => null,
         ]);
 
         return back()->with('success', 'Thank you! Your message has been sent. We\'ll be in touch soon.');

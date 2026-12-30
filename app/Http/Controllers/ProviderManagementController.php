@@ -2,345 +2,408 @@
 
 namespace App\Http\Controllers;
 
-use App\Mail\ApplicationApprovedMail;
-use App\Mail\ApplicationRejectedMail;
 use App\Models\Notification;
-use App\Models\Provider;
 use App\Models\ProviderDocument;
+use App\Models\ProviderWallet;
+use App\Models\User;
+use App\Models\WalletTransaction;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class ProviderManagementController extends Controller
 {
+    public const STATUSES = ['pending', 'approved', 'rejected'];
+
+    /* ════════════════════════════════════════════════
+     |  INDEX
+     * ════════════════════════════════════════════════ */
+
     public function index(Request $request): Response
     {
         $search = trim((string) $request->get('search', ''));
-        $status = $request->get('status', 'all'); // all | pending | under_review | approved | rejected
-        $sort   = $request->get('sort', 'latest'); // latest | oldest | name
+        $status = $request->get('status', 'pending');
+        $type   = $request->get('type', 'all');
 
-        $query = Provider::query()
+        $query = User::query()
+            ->whereHas('providerDocuments')
+            ->with(['providerProfile', 'providerWallet'])
+            ->withCount([
+                'providerDocuments as docs_total',
+                'providerDocuments as docs_pending'  => fn ($q) => $q->where('status', 'pending'),
+                'providerDocuments as docs_approved' => fn ($q) => $q->where('status', 'approved'),
+                'providerDocuments as docs_rejected' => fn ($q) => $q->where('status', 'rejected'),
+            ])
             ->with([
-                'user:id,name,email',
-                'service:id,title,slug',
-                'primaryPaymentMethod',
+                'providerDocuments' => function ($q) use ($type) {
+                    $q->orderBy('created_at');
+                    if ($type !== 'all') {
+                        $q->where('type', $type);
+                    }
+                },
             ]);
+
+        if ($status !== 'all') {
+            $query->havingRaw("
+                CASE
+                    WHEN docs_pending  > 0 THEN 'pending'
+                    WHEN docs_rejected > 0 THEN 'rejected'
+                    WHEN docs_approved > 0 THEN 'approved'
+                    ELSE 'pending'
+                END = ?
+            ", [$status]);
+        }
+
+        if ($type !== 'all') {
+            $query->whereHas('providerDocuments', fn ($q) => $q->where('type', $type));
+        }
 
         if ($search !== '') {
             $query->where(function ($q) use ($search) {
-                $q->where('id_number', 'like', "%{$search}%")
-                  ->orWhereHas('user', function ($u) use ($search) {
-                      $u->where('name', 'like', "%{$search}%")
-                        ->orWhere('email', 'like', "%{$search}%");
-                  })
-                  ->orWhereHas('service', function ($s) use ($search) {
-                      $s->where('title', 'like', "%{$search}%");
-                  });
+                $q->where('full_name', 'like', "%{$search}%")
+                  ->orWhere('nickname', 'like', "%{$search}%")
+                  ->orWhere('email', 'like', "%{$search}%")
+                  ->orWhere('phone', 'like', "%{$search}%")
+                  ->orWhere('fayda_number', 'like', "%{$search}%");
             });
         }
 
-        if ($status !== 'all') {
-            $query->where('status', $status);
-        }
-
-        match ($sort) {
-            'oldest' => $query->oldest(),
-            'name'   => $query->orderBy('id_number'),
-            default  => $query->latest('submitted_at')->latest(),
-        };
-
-        $providers = $query->paginate(15)->withQueryString()->through(
-            fn (Provider $p) => $this->transformForList($p)
-        );
+        $providers = $query
+            ->orderByDesc('updated_at')
+            ->paginate(20)
+            ->withQueryString()
+            ->through(fn (User $u) => $this->serializeUser($u));
 
         return Inertia::render('ProviderManagement/Index', [
             'providers' => $providers,
             'filters'   => [
                 'search' => $search,
                 'status' => $status,
-                'sort'   => $sort,
+                'type'   => $type,
             ],
-            'stats' => [
-                'total'        => Provider::count(),
-                'pending'      => Provider::where('status', 'pending')->count(),
-                'under_review' => Provider::where('status', 'under_review')->count(),
-                'approved'     => Provider::where('status', 'approved')->count(),
-                'rejected'     => Provider::where('status', 'rejected')->count(),
+            'types'    => $this->types(),
+            'statuses' => self::STATUSES,
+            'kpi'      => [
+                'total'    => ProviderDocument::count(),
+                'pending'  => ProviderDocument::where('status', 'pending')->count(),
+                'approved' => ProviderDocument::where('status', 'approved')->count(),
+                'rejected' => ProviderDocument::where('status', 'rejected')->count(),
             ],
         ]);
     }
 
-    public function show(Provider $provider): Response
+    /* ════════════════════════════════════════════════
+     |  PREVIEW
+     * ════════════════════════════════════════════════ */
+
+    public function preview(ProviderDocument $document)
     {
-        $provider->load([
-            'user:id,name,email',
-            'service:id,title,slug',
-            'documents',
-            'paymentMethods',
-            'primaryPaymentMethod',
-        ]);
+        abort_unless($document->file_path, 404, 'No file on record.');
 
-        return Inertia::render('ProviderManagement/Show', [
-            'provider' => $this->transformForShow($provider),
-        ]);
-    }
+        $disk = Storage::disk('public')->exists($document->file_path) ? 'public' : 'local';
+        abort_unless(Storage::disk($disk)->exists($document->file_path), 404, 'File missing on disk.');
 
-    /**
-     * Approve a provider application.
-     * 🔒 Only `under_review` → can be approved.
-     */
-    public function approve(Request $request, Provider $provider)
-    {
-        if ($provider->status !== 'under_review') {
-            return back()->with('error', 'Only applications under review can be approved.');
-        }
+        $path = Storage::disk($disk)->path($document->file_path);
 
-        $provider->update([
-            'status'           => 'approved',
-            'approved_at'      => now(),
-            'reviewed_by'      => $request->user()->id,
-            'rejection_reason' => null,
-        ]);
-
-        $providerUser = $provider->user;
-
-        // 🔔 In-app notification for the provider → status page
-        Notification::send([
-            'scope'          => 'user',
-            'target_user_id' => $providerUser->id,
-            'title'          => 'Application Approved 🎉',
-            'message'        => 'Your provider application has been approved. You can now receive bookings!',
-            'type'           => 'info',
-            'href'           => 'new-applications/status',
-            'user_id'        => Auth::id(),
-        ]);
-
-        // 📧 Email the provider
-        try {
-            Mail::to($providerUser->email)->send(
-                new ApplicationApprovedMail($provider, $providerUser)
-            );
-        } catch (\Exception $e) {
-            Log::error('Failed to send approval email: ' . $e->getMessage());
-        }
-
-        return back()->with('success', "Provider \"{$provider->user->name}\" approved.");
-    }
-
-    /**
-     * Reject a provider application.
-     * 🔒 Only `pending` or `under_review` → can be rejected.
-     */
-    public function reject(Request $request, Provider $provider)
-    {
-        if (! in_array($provider->status, ['pending', 'under_review'], true)) {
-            return back()->with('error', 'Only pending or under-review applications can be rejected.');
-        }
-
-        $data = $request->validate([
-            'rejection_reason' => ['required', 'string', 'min:10', 'max:2000'],
-        ]);
-
-        $provider->update([
-            'status'           => 'rejected',
-            'rejection_reason' => $data['rejection_reason'],
-            'reviewed_by'      => $request->user()->id,
-            'approved_at'      => null,
-        ]);
-
-        $providerUser = $provider->user;
-
-        // 🔔 In-app notification for the provider → status page
-        Notification::send([
-            'scope'          => 'user',
-            'target_user_id' => $providerUser->id,
-            'title'          => 'Application Rejected',
-            'message'        => 'Your provider application was rejected. Please review the reason and resubmit.',
-            'type'           => 'info',
-            'href'           => 'new-applications/status',
-            'user_id'        => Auth::id(),
-        ]);
-
-        // 📧 Email the provider with the reason
-        try {
-            Mail::to($providerUser->email)->send(
-                new ApplicationRejectedMail($provider, $providerUser, $data['rejection_reason'])
-            );
-        } catch (\Exception $e) {
-            Log::error('Failed to send rejection email: ' . $e->getMessage());
-        }
-
-        return back()->with('success', "Provider \"{$provider->user->name}\" rejected.");
-    }
-
-    public function update(Request $request, Provider $provider)
-    {
-        $data = $request->validate([
-            'status' => ['required', Rule::in(['pending', 'under_review', 'approved', 'rejected'])],
-        ]);
-
-        $provider->update($data);
-
-        return back()->with('success', 'Provider status updated.');
-    }
-
-    public function destroy(Provider $provider)
-    {
-        // Delete documents from disk first
-        foreach ($provider->documents as $doc) {
-            if ($doc->file_path) {
-                Storage::disk('local')->delete($doc->file_path);
+        $mime = null;
+        if (function_exists('finfo_open')) {
+            $finfo = @finfo_open(FILEINFO_MIME_TYPE);
+            if ($finfo) {
+                $mime = @finfo_file($finfo, $path) ?: null;
+                @finfo_close($finfo);
             }
-            $doc->delete();
+        }
+        if (! $mime && function_exists('mime_content_type')) {
+            $mime = @mime_content_type($path) ?: null;
+        }
+        if (! $mime) {
+            $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+            $mime = [
+                'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg',
+                'png' => 'image/png',  'webp' => 'image/webp',
+                'gif' => 'image/gif',  'bmp'  => 'image/bmp',
+                'svg' => 'image/svg+xml',
+                'pdf' => 'application/pdf',
+            ][$ext] ?? 'application/octet-stream';
         }
 
-        $name = $provider->user?->name ?? "Provider #{$provider->id}";
-        $provider->delete();
-
-        return redirect()
-            ->route('provider-management.index')
-            ->with('success', "Provider \"{$name}\" deleted.");
+        return response()->file($path, [
+            'Content-Type'        => $mime,
+            'Content-Disposition' => 'inline; filename="' . basename($document->file_path) . '"',
+            'Cache-Control'       => 'private, max-age=3600',
+        ]);
     }
 
-    /**
-     * Preview an uploaded document (streams from the private local disk).
-     * Fixes the 404 on `provider-management.documents.preview`.
-     */
-    public function previewDocument(ProviderDocument $document)
+    /* ════════════════════════════════════════════════
+     |  APPROVE / REJECT — now writes to real DB columns
+     * ════════════════════════════════════════════════ */
+
+    public function approve(Request $request, ProviderDocument $document)
     {
-        // HR/Admin only — adjust to your permission system if needed
-        abort_unless(
-            Auth::user()?->hasAnyRole(['HR', 'Admin']),
-            403,
-            'You are not allowed to view this document.'
-        );
+        if ($document->status !== 'pending') {
+            return back()->withErrors(['error' => 'Only pending documents can be approved.']);
+        }
 
-        // Make sure the file actually exists on disk
-        abort_unless(
-            Storage::disk('local')->exists($document->file_path),
-            404,
-            'File not found on disk.'
-        );
+        $document->update([
+            'status' => 'approved',
+            'notes'  => null,
+        ]);
 
-        // Stream the file to the browser with its real MIME type
-        return response()->file(
-            Storage::disk('local')->path($document->file_path),
-            ['Content-Type' => $document->mime_type ?? 'application/octet-stream']
-        );
+        $user = $document->user;
+        if ($user) {
+            $this->syncUserStatus($user);
+            $this->notify($user, 'Document Approved ✅', "Your {$document->type} document was approved.", 'success');
+        }
+
+        return back()->with('success', 'Document approved.');
     }
 
-    /* ---------------- Transformers ---------------- */
-
-    private function transformForList(Provider $p): array
+    public function reject(Request $request, ProviderDocument $document)
     {
+        $data = $request->validate([
+            'reason' => ['required', 'string', 'min:5', 'max:500'],
+        ]);
+
+        if ($document->status !== 'pending') {
+            return back()->withErrors(['error' => 'Only pending documents can be rejected.']);
+        }
+
+        $document->update([
+            'status' => 'rejected',
+            'notes'  => $data['reason'],
+        ]);
+
+        $user = $document->user;
+        if ($user) {
+            $user->update(['identity_rejection_reason' => $data['reason']]);
+            $this->syncUserStatus($user);
+            $this->notify($user, 'Document Rejected', "Your {$document->type} document was rejected. Reason: {$data['reason']}", 'warning');
+        }
+
+        return back()->with('success', 'Document rejected.');
+    }
+
+    /* ════════════════════════════════════════════════
+     |  TOGGLES
+     * ════════════════════════════════════════════════ */
+
+    public function toggleFeatured(Request $request, User $user)
+    {
+        $profile = $user->providerProfile;
+
+        if (! $profile) {
+            return back()->withErrors(['error' => 'This user has no provider profile.']);
+        }
+
+        $profile->update(['is_featured' => ! $profile->is_featured]);
+
+        return back()->with('success', $profile->is_featured
+            ? 'Provider marked as featured.'
+            : 'Provider removed from featured.');
+    }
+
+    public function toggleVerified(Request $request, User $user)
+    {
+        $profile = $user->providerProfile;
+
+        if (! $profile) {
+            return back()->withErrors(['error' => 'This user has no provider profile.']);
+        }
+
+        $profile->update(['is_verified_badge' => ! $profile->is_verified_badge]);
+
+        return back()->with('success', $profile->is_verified_badge
+            ? 'Verified badge granted.'
+            : 'Verified badge removed.');
+    }
+
+    /* ════════════════════════════════════════════════
+     |  HELPERS
+     * ════════════════════════════════════════════════ */
+
+    protected function syncUserStatus(User $user): void
+    {
+        $pending  = $user->providerDocuments()->where('status', 'pending')->count();
+        $rejected = $user->providerDocuments()->where('status', 'rejected')->count();
+        $approved = $user->providerDocuments()->where('status', 'approved')->count();
+        $total    = $user->providerDocuments()->count();
+
+        $status = $pending > 0 ? 'pending'
+                : ($rejected > 0 ? 'rejected'
+                : ($approved > 0 ? 'approved' : 'pending'));
+
+        $user->update([
+            'identity_status'           => $status,
+            'identity_verified_at'      => $status === 'approved' ? now() : null,
+            'identity_rejection_reason' => $status !== 'rejected' ? null : $user->identity_rejection_reason,
+        ]);
+
+        $profile = $user->providerProfile;
+        if ($profile) {
+            $allApproved = $total > 0 && $approved === $total && $rejected === 0;
+
+            if ($allApproved && $profile->kyc_status !== 'approved') {
+                $profile->update([
+                    'kyc_status'           => 'approved',
+                    'is_verified_badge'    => true,
+                    'verified_at'          => now(),
+                    'verified_by'          => Auth::id(),
+                    'kyc_rejection_reason' => null,
+                ]);
+
+                $this->notify(
+                    $user,
+                    'Application Approved 🎉',
+                    'All your documents were verified. Your account is now approved!',
+                    'success',
+                );
+            }
+        }
+    }
+
+    protected function notify(User $user, string $title, string $message, string $type = 'info'): void
+    {
+        try {
+            Notification::send([
+                'scope'          => 'user',
+                'target_user_id' => $user->id,
+                'title'          => $title,
+                'message'        => $message,
+                'type'           => $type,
+                'href'           => '/dashboard',
+                'user_id'        => Auth::id(),
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Notification failed', ['error' => $e->getMessage()]);
+        }
+    }
+
+    protected function types(): array
+    {
+        return ProviderDocument::query()
+            ->select('type')
+            ->distinct()
+            ->orderBy('type')
+            ->pluck('type')
+            ->mapWithKeys(fn ($t) => [$t => ucwords(str_replace('_', ' ', $t))])
+            ->all();
+    }
+
+    protected function humanSize(?int $bytes): string
+    {
+        $bytes = (int) ($bytes ?? 0);
+
+        if ($bytes <= 0) {
+            return '—';
+        }
+
+        $units = ['B', 'KB', 'MB', 'GB'];
+        $i = 0;
+        $value = (float) $bytes;
+
+        while ($value >= 1024 && $i < count($units) - 1) {
+            $value /= 1024;
+            $i++;
+        }
+
+        return round($value, 2) . ' ' . $units[$i];
+    }
+
+    /* ════════════════════════════════════════════════
+     |  SERIALIZERS
+     * ════════════════════════════════════════════════ */
+
+    protected function serializeUser(User $u): array
+    {
+        $pending  = $u->docs_pending  ?? 0;
+        $rejected = $u->docs_rejected ?? 0;
+        $approved = $u->docs_approved ?? 0;
+
+        $derived = $pending > 0 ? 'pending'
+                 : ($rejected > 0 ? 'rejected'
+                 : ($approved > 0 ? 'approved' : 'pending'));
+
+        $wallet = ProviderWallet::where('user_id', $u->id)->first();
+
+        $totalEarned = (float) WalletTransaction::where('user_id', $u->id)
+            ->where('role', 'provider')
+            ->where('type', 'credit')
+            ->sum('amount_etb');
+
+        $totalWithdrawn = (float) WalletTransaction::where('user_id', $u->id)
+            ->where('role', 'provider')
+            ->where('type', 'debit')
+            ->sum('amount_etb');
+
+        $profile = $u->providerProfile;
+
         return [
-            'id'             => $p->id,
-            'status'         => $p->status,
-            'name'           => $p->user?->name,
-            'email'          => $p->user?->email,
-            'id_type'        => $p->id_type,
-            'id_number'      => $p->id_number,
-            'city'           => $p->city,
-            'sub_city'       => $p->sub_city,
-            'service'        => $p->service ? [
-                'id'    => $p->service->id,
-                'title' => $p->service->title,
-            ] : null,
-            'documents_count'=> $p->documents()->count(),
-            'payment_ready'  => (bool) $p->primaryPaymentMethod,
-            'submitted_at'   => $p->submitted_at?->toIso8601String(),
-            'approved_at'    => $p->approved_at?->toIso8601String(),
-            'created_at'     => $p->created_at?->toIso8601String(),
+            'id'     => $u->id,
+            'role'   => $u->role,
+            'status' => $derived,
+
+            'user_name'         => $u->display_name,
+            'user_email'        => $u->email,
+            'user_phone'        => $u->phone,
+            'user_avatar_emoji' => $u->avatar_emoji,
+            'id_number'         => $u->fayda_number,
+            'city'              => $u->address_city,
+            'sub_city'          => $u->address_woreda,
+
+            'docs_total'    => $u->docs_total ?? 0,
+            'docs_pending'  => $pending,
+            'docs_approved' => $approved,
+            'docs_rejected' => $rejected,
+
+            'submitted_at' => $u->updated_at?->toIso8601String(),
+
+            'rating'            => (float) ($profile->rating ?? 0),
+            'jobs_completed'    => (int) ($profile->jobs_completed ?? 0),
+            'is_featured'       => (bool) ($profile->is_featured ?? false),
+            'is_verified_badge' => (bool) ($profile->is_verified_badge ?? false),
+            'kyc_status'        => $profile->kyc_status ?? 'pending',
+
+            'wallet' => [
+                'balance_etb'            => (float) ($wallet->balance_etb ?? 0),
+                'pending_withdrawal_etb' => (float) ($wallet->pending_withdrawal_etb ?? 0),
+                'total_earned_etb'       => $totalEarned,
+                'total_withdrawn_etb'    => $totalWithdrawn,
+            ],
+
+            'documents' => $u->relationLoaded('providerDocuments')
+                ? $u->providerDocuments->map(fn (ProviderDocument $d) => $this->serializeDoc($d))->values()->all()
+                : [],
         ];
     }
 
-    private function transformForShow(Provider $p): array
+    protected function serializeDoc(ProviderDocument $d): array
     {
+        $mime = $d->mime_type;
+        $size = (int) ($d->size_bytes ?? 0);
+
+        $ext = strtolower(pathinfo((string) $d->file_path, PATHINFO_EXTENSION));
+        $imageExts = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'svg'];
+
+        $isImage = str_starts_with($mime, 'image/') || in_array($ext, $imageExts, true);
+        $isPdf   = $mime === 'application/pdf' || $ext === 'pdf';
+
         return [
-            'id'          => $p->id,
-            'status'      => $p->status,
-            'rejection_reason' => $p->rejection_reason,
-            'user'        => $p->user ? [
-                'id'    => $p->user->id,
-                'name'  => $p->user->name,
-                'email' => $p->user->email,
-            ] : null,
-
-            // Identity
-            'id_type'       => $p->id_type,
-            'id_number'     => $p->id_number,
-            'date_of_birth' => $p->date_of_birth?->toDateString(),
-            'gender'        => $p->gender,
-            'address_line'  => $p->address_line,
-            'sub_city'      => $p->sub_city,
-            'woreda'        => $p->woreda,
-            'city'          => $p->city,
-
-            // Service
-            'service' => $p->service ? [
-                'id'    => $p->service->id,
-                'title' => $p->service->title,
-                'slug'  => $p->service->slug,
-            ] : null,
-            'years_of_experience' => $p->years_of_experience,
-            'bio'                 => $p->bio,
-            'languages_spoken'    => $p->languages_spoken ?? [],
-            'tools_available'     => (bool) $p->tools_available,
-            'travel_ready'        => (bool) $p->travel_ready,
-
-            // Area & hours
-            'service_radius_km'        => $p->service_radius_km,
-            'working_days'             => $p->working_days ?? [],
-            'working_hours_start'      => $p->working_hours_start,
-            'working_hours_end'        => $p->working_hours_end,
-            'accepts_instant_bookings' => (bool) $p->accepts_instant_bookings,
-            'max_jobs_per_day'         => $p->max_jobs_per_day,
-
-            // Pricing
-            'pricing_model'     => $p->pricing_model,
-            'hourly_rate'       => $p->hourly_rate,
-            'minimum_job_price' => $p->minimum_job_price,
-
-            // Payment
-            'payment_methods' => $p->paymentMethods->map(fn ($pm) => [
-                'id'             => $pm->id,
-                'method'         => $pm->method,
-                'account_name'   => $pm->account_name,
-                'account_number' => $pm->account_number,
-                'bank_name'      => $pm->bank_name,
-                'is_primary'     => (bool) $pm->is_primary,
-            ])->values()->all(),
-
-            // Documents
-            'documents' => $p->documents->map(fn ($d) => [
-                'id'            => $d->id,
-                'type'          => $d->type,
-                'original_name' => $d->original_name,
-                'mime_type'     => $d->mime_type,
-                'size'          => $d->size_bytes,
-                'status'        => $d->status,
-                'preview_url'   => route('provider-management.documents.preview', $d->id),
-            ])->values()->all(),
-
-            // Consents
-            'consents' => [
-                'terms'            => (bool) $p->accepted_terms_at,
-                'privacy'          => (bool) $p->accepted_privacy_at,
-                'guidelines'       => (bool) $p->accepted_guidelines_at,
-                'commission'       => (bool) $p->accepted_commission_at,
-                'wallet_threshold' => (bool) $p->accepted_wallet_threshold_at,
-                'background_check' => (bool) $p->background_check_consent_at,
-            ],
-
-            // Timestamps
-            'submitted_at' => $p->submitted_at?->toIso8601String(),
-            'approved_at'  => $p->approved_at?->toIso8601String(),
-            'created_at'   => $p->created_at?->toIso8601String(),
+            'id'            => $d->id,
+            'type'          => $d->type,
+            'type_label'    => ucwords(str_replace('_', ' ', $d->type)),
+            'original_name' => $d->original_name,
+            'mime_type'     => $mime,
+            'is_image'      => $isImage,
+            'is_pdf'        => $isPdf,
+            'size_bytes'    => $size,
+            'size_human'    => $this->humanSize($size),
+            'status'        => $d->status,     // ✅ real DB column
+            'notes'         => $d->notes,      // ✅ real DB column
+            'created_at'    => $d->created_at?->toIso8601String(),
+            'preview_url'   => route('provider-management.preview', $d->id),
         ];
     }
 }

@@ -1,443 +1,268 @@
-import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
-import { useEffect, useState } from 'react';
-import { Play, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
+import { Link } from '@inertiajs/react';
+import { useEffect, useRef, useState } from 'react';
+import { motion, useReducedMotion } from 'framer-motion';
+import { MapPin, Phone, MessageCircle } from 'lucide-react';
+import type { AdvertisementData } from '@/types';
 
-interface AdvertisementData {
-    id: number;
-    title: string;
-    description: string;
-    image: string | null;
-    video_url?: string | null;
-    link_url: string | null;
-    cta_text: string | null;
+interface AdvertisementBannerProps {
+    ad: AdvertisementData;
+    placement?: 'top' | 'mid' | 'bottom';
 }
-
-interface AdProps {
-    ad: AdvertisementData | null;
-    /** Show the ad as a popup modal on mount (for video ads) */
-    asPopup?: boolean;
-    /** Seconds before the X button becomes clickable */
-    popupDelaySeconds?: number;
-    /** Remembers this ad for N hours so it doesn't reopen on every page load */
-    dismissForHours?: number;
-}
-
-function extractYouTubeId(url?: string | null): string | null {
-    if (!url) return null;
-    const m = url.match(
-        /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/|youtube\.com\/shorts\/)([A-Za-z0-9_-]{11})/
-    );
-    return m?.[1] ?? null;
-}
-
-const STORAGE_PREFIX = 'ad_dismissed_';
 
 export default function AdvertisementBanner({
     ad,
-    asPopup = false,
-    popupDelaySeconds = 5,
-    dismissForHours = 6,
-}: AdProps) {
-    const prefersReducedMotion = useReducedMotion();
-    const [videoOpen, setVideoOpen] = useState(false);       // manual click (inline card)
-    const [popupOpen, setPopupOpen] = useState(false);
-    const [muted, setMuted] = useState(true);
-    const [canClose, setCanClose] = useState(popupDelaySeconds === 0);
+    placement = 'top',
+}: AdvertisementBannerProps) {
+    const reduce = useReducedMotion();
+    const ref = useRef<HTMLDivElement>(null);
+    const mediaRef = useRef<HTMLDivElement>(null);
+    const tracked = useRef(false);
 
-    /* ───── Popup logic — only for video ads marked asPopup ───── */
+    const [inView, setInView] = useState(false);
+
+    /* ── Impression tracking ── */
     useEffect(() => {
-        if (!ad || !asPopup) return;
-        const youtubeId = extractYouTubeId(ad.video_url ?? null);
-        if (!youtubeId) return;
+        if (!ref.current || tracked.current) return;
+        const el = ref.current;
 
-        // Skip if user dismissed recently
-        const key = `${STORAGE_PREFIX}${ad.id}`;
-        const dismissedAt = Number(localStorage.getItem(key) ?? 0);
-        const hoursSince = (Date.now() - dismissedAt) / 36e5;
-        if (dismissedAt && hoursSince < dismissForHours) return;
-
-        // Small delay so it doesn't fight the hero animation
-        const openTimer = setTimeout(() => setPopupOpen(true), 1200);
-
-        return () => clearTimeout(openTimer);
-    }, [ad, asPopup, dismissForHours]);
-
-    /* ───── Countdown for X button ───── */
-    useEffect(() => {
-        if (!popupOpen || popupDelaySeconds === 0) return;
-        setCanClose(false);
-        const t = setTimeout(() => setCanClose(true), popupDelaySeconds * 1000);
-        return () => clearTimeout(t);
-    }, [popupOpen, popupDelaySeconds]);
-
-    /* ───── Lock body scroll while popup is open ───── */
-    useEffect(() => {
-        if (!popupOpen) return;
-        const prev = document.body.style.overflow;
-        document.body.style.overflow = 'hidden';
-        return () => {
-            document.body.style.overflow = prev;
-        };
-    }, [popupOpen]);
-
-    /* ───── ESC key closes ───── */
-    useEffect(() => {
-        if (!popupOpen) return;
-        const onKey = (e: KeyboardEvent) => {
-            if (e.key === 'Escape' && canClose) closePopup();
-        };
-        document.addEventListener('keydown', onKey);
-        return () => document.removeEventListener('keydown', onKey);
-    }, [popupOpen, canClose]);
-
-    const closePopup = () => {
-        if (!canClose) return;
-        if (ad) {
-            localStorage.setItem(`${STORAGE_PREFIX}${ad.id}`, String(Date.now()));
-        }
-        setPopupOpen(false);
-    };
-
-    if (!ad) return null;
-
-    const youtubeId = extractYouTubeId(ad.video_url ?? null);
-    const hasVideo = !!youtubeId;
-    const clickable = !!ad.link_url && !hasVideo;
-
-    /* ───── Shared video iframe ───── */
-    const videoIframe = (key: string) =>
-        youtubeId && (
-            <iframe
-                key={key}
-                src={`https://www.youtube.com/embed/${youtubeId}?autoplay=1&mute=${
-                    muted ? 1 : 0
-                }&loop=1&playlist=${youtubeId}&controls=0&showinfo=0&rel=0&modestbranding=1&playsinline=1&disablekb=1&iv_load_policy=3`}
-                title={ad.title}
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                className="absolute inset-0 h-full w-full pointer-events-none"
-            />
+        const observer = new IntersectionObserver(
+            (entries) => {
+                entries.forEach((entry) => {
+                    if (entry.isIntersecting && !tracked.current) {
+                        tracked.current = true;
+                        fetch(`/ads/${ad.id}/impression`, {
+                            method: 'POST',
+                            headers: {
+                                'X-CSRF-TOKEN':
+                                    (
+                                        document.querySelector(
+                                            'meta[name="csrf-token"]'
+                                        ) as HTMLMetaElement
+                                    )?.content || '',
+                                'Content-Type': 'application/json',
+                            },
+                            keepalive: true,
+                        }).catch(() => {});
+                    }
+                });
+            },
+            { threshold: 0.5 }
         );
 
-    /* ───── Mute toggle button ───── */
-    const muteButton = (
-        <button
-            type="button"
-            aria-label={muted ? 'Unmute video' : 'Mute video'}
-            onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                setMuted((m) => !m);
-            }}
-            className="absolute bottom-3 right-3 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition hover:bg-black/75"
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, [ad.id]);
+
+    /* ── Autoplay video when in view ── */
+    useEffect(() => {
+        if (!mediaRef.current || !ad.youtube_id || reduce) return;
+        const el = mediaRef.current;
+
+        const observer = new IntersectionObserver(
+            (entries) => {
+                entries.forEach((entry) => setInView(entry.isIntersecting));
+            },
+            { threshold: 0.6 }
+        );
+
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, [ad.youtube_id, reduce]);
+
+    const isPremium =
+        ad.boost_tier === 'top_banner' ||
+        ad.boost_tier === 'premium' ||
+        ad.boost_tier === 'featured';
+
+    const tierLabel =
+        ad.boost_tier === 'top_banner'
+            ? 'Top Sponsored'
+            : ad.boost_tier === 'premium'
+            ? 'Premium'
+            : ad.boost_tier === 'featured'
+            ? 'Featured'
+            : 'Sponsored';
+
+    const youtubeEmbed = ad.youtube_id
+        ? `https://www.youtube.com/embed/${ad.youtube_id}?autoplay=1&mute=1&loop=1&playlist=${ad.youtube_id}&controls=0&modestbranding=1&rel=0&playsinline=1`
+        : null;
+
+    const showVideo = youtubeEmbed && inView;
+
+    return (
+        <section
+            ref={ref}
+            className={`relative py-10 ${
+                placement === 'top' || placement === 'bottom'
+                    ? 'bg-tolo-bg'
+                    : 'bg-tolo-green-light'
+            }`}
+            aria-label={`Advertisement: ${ad.title ?? 'Sponsored'}`}
         >
-            {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-        </button>
-    );
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                <motion.div
+                    initial={reduce ? false : { opacity: 0, y: 15 }}
+                    whileInView={reduce ? undefined : { opacity: 1, y: 0 }}
+                    viewport={{ once: true, amount: 0.3 }}
+                    transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+                    className={`relative group overflow-hidden rounded-2xl border transition-all duration-500 ${
+                        isPremium
+                            ? 'border-tolo-green/50 shadow-[0_0_30px_-8px_rgba(34,197,94,0.4)] hover:shadow-[0_0_45px_-8px_rgba(34,197,94,0.6)]'
+                            : 'border-tolo-border hover:border-tolo-green hover:shadow-lg'
+                    } bg-tolo-surface`}
+                >
+                    {/* Sponsored label */}
+                    <div className="absolute top-4 right-4 z-20 px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-sm text-white text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-tolo-yellow animate-pulse" />
+                        {tierLabel}
+                    </div>
 
-    /* ══════════════════════════════════════════════════════════
-       POPUP MODE (for video ads)
-       ══════════════════════════════════════════════════════════ */
-    if (asPopup && hasVideo) {
-        return (
-            <>
-                {/* Inline fallback card — visible when popup is closed */}
-                <InlineCard
-                    ad={ad}
-                    onPlay={() => setPopupOpen(true)}
-                    muted={muted}
-                    setMuted={setMuted}
-                />
+                    <div className="grid md:grid-cols-[40%_60%] gap-0">
+                        {/* ── Media ── */}
+                        <div
+                            ref={mediaRef}
+className="relative block aspect-[16/10] md:aspect-auto md:min-h-[420px] overflow-hidden bg-tolo-bg-soft"                        >
+                            {ad.cover_url ? (
+                                <img
+                                    src={ad.cover_url}
+                                    alt={ad.title ?? 'Advertisement'}
+                                    loading="lazy"
+                                    className={`absolute inset-0 w-full h-full object-cover transition-all duration-700 ${
+                                        showVideo
+                                            ? 'opacity-0 scale-105'
+                                            : 'opacity-100 group-hover:scale-105'
+                                    }`}
+                                />
+                            ) : (
+                                <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-tolo-green-light to-tolo-surface">
+                                    <span className="text-5xl font-extrabold text-tolo-green">
+                                        {ad.title?.charAt(0) ?? '?'}
+                                    </span>
+                                </div>
+                            )}
 
-                <AnimatePresence>
-                    {popupOpen && (
-                        <motion.div
-                            initial={{ opacity: 0 }}
-                            animate={{ opacity: 1 }}
-                            exit={{ opacity: 0 }}
-                            transition={{ duration: 0.25 }}
-                            className="fixed inset-0 z-[100] flex items-center justify-center p-4"
-                            onClick={closePopup}
-                        >
-                            {/* Backdrop */}
-                            <div
-                                className="absolute inset-0 bg-black/80 backdrop-blur-sm"
-                                aria-hidden
+                            {showVideo && (
+                                <div className="absolute inset-0">
+                                    <iframe
+                                        src={youtubeEmbed!}
+                                        title={ad.title ?? 'Advertisement'}
+                                        className="w-full h-full pointer-events-none"
+                                        frameBorder="0"
+                                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                                        allowFullScreen
+                                    />
+                                </div>
+                            )}
+
+                            {ad.youtube_id && !showVideo && (
+                                <div className="absolute bottom-3 left-3 z-10 px-2 py-1 rounded-full bg-black/70 backdrop-blur-sm text-white text-[10px] font-semibold flex items-center gap-1">
+                                    <svg className="w-3 h-3" fill="currentColor" viewBox="0 0 24 24">
+                                        <path d="M8 5v14l11-7z" />
+                                    </svg>
+                                    Video
+                                </div>
+                            )}
+
+                            <Link
+                                href={`/ads/${ad.id}`}
+                                aria-label={`View ${ad.title ?? 'advertisement'}`}
+                                className="absolute inset-0 z-10"
                             />
 
-                            {/* Modal card */}
-                            <motion.div
-                                initial={{ scale: 0.94, opacity: 0, y: 12 }}
-                                animate={{ scale: 1, opacity: 1, y: 0 }}
-                                exit={{ scale: 0.94, opacity: 0, y: 12 }}
-                                transition={{ type: 'spring', stiffness: 260, damping: 26 }}
-                                className="relative w-full max-w-md sm:max-w-lg"
-                                onClick={(e) => e.stopPropagation()}
-                            >
-                                {/* Close button — disabled until countdown ends */}
-                                <button
-                                    type="button"
-                                    onClick={closePopup}
-                                    disabled={!canClose}
-                                    aria-label={
-                                        canClose
-                                            ? 'Close advertisement'
-                                            : `Close available in ${popupDelaySeconds}s`
-                                    }
-                                    className={`absolute -top-12 right-0 z-30 flex h-10 w-10 items-center justify-center rounded-full text-white shadow-lg transition ${
-                                        canClose
-                                            ? 'bg-white/15 backdrop-blur-md hover:bg-white/25 cursor-pointer'
-                                            : 'bg-white/5 backdrop-blur-md cursor-not-allowed opacity-60'
-                                    }`}
-                                >
-                                    <X className="h-5 w-5" />
+                            <span className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-500 shadow-[inset_0_0_60px_rgba(34,197,94,0.25)] pointer-events-none z-10" />
+                        </div>
 
-                                    {/* Countdown ring */}
-                                    {!canClose && (
-                                        <span className="absolute inset-0 rounded-full border-2 border-white/30">
-                                            <motion.span
-                                                className="absolute inset-0 rounded-full border-2 border-tolo-yellow"
-                                                initial={{ pathLength: 0 }}
-                                                animate={{ pathLength: 1 }}
-                                                transition={{
-                                                    duration: popupDelaySeconds,
-                                                    ease: 'linear',
-                                                }}
-                                                style={{
-                                                    clipPath: 'inset(0 0 0 0)',
-                                                }}
-                                            />
+                        {/* ── Content ── */}
+                        <div className="p-6 sm:p-8 flex flex-col justify-between">
+                            <div>
+                                <div className="flex items-center gap-3 flex-wrap text-xs text-tolo-text-muted mb-3">
+                                    {ad.category && (
+                                        <span className="px-2 py-0.5 rounded-full bg-tolo-green-light text-tolo-green font-semibold">
+                                            {ad.category}
                                         </span>
                                     )}
-                                </button>
-
-                                <div className="overflow-hidden rounded-2xl border border-tolo-border bg-tolo-surface shadow-2xl">
-                                    {/* Video area */}
-                                    <div className="relative aspect-[9/16] max-h-[70vh] w-full overflow-hidden bg-black">
-                                        {videoIframe(`popup-${ad.id}`)}
-                                        {muteButton}
-
-                                        <span className="absolute top-3 left-3 z-20 inline-flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-xs font-semibold text-white backdrop-blur-sm">
-                                            <Play className="h-3 w-3" fill="currentColor" />
-                                            Sponsored
+                                    {ad.location_label && (
+                                        <span className="flex items-center gap-1">
+                                            <MapPin className="w-3 h-3" />
+                                            {ad.location_label}
                                         </span>
-                                    </div>
-
-                                    {/* Text block */}
-                                    <div className="p-5 sm:p-6">
-                                        <h3 className="text-lg sm:text-xl font-extrabold text-tolo-text leading-tight">
-                                            {ad.title}
-                                        </h3>
-                                        {ad.description && (
-                                            <p className="mt-2 text-sm text-tolo-text-muted leading-relaxed line-clamp-2">
-                                                {ad.description}
-                                            </p>
-                                        )}
-                                        {ad.cta_text && ad.link_url && (
-                                            <a
-                                                href={`/ad/${ad.id}/click`}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-tolo-green px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-tolo-green-dark"
-                                            >
-                                                {ad.cta_text}
-                                                <span aria-hidden>→</span>
-                                            </a>
-                                        )}
-                                    </div>
+                                    )}
                                 </div>
-                            </motion.div>
-                        </motion.div>
-                    )}
-                </AnimatePresence>
-            </>
-        );
-    }
 
-    /* ══════════════════════════════════════════════════════════
-       INLINE MODE (image ads and non-popup video ads)
-       ══════════════════════════════════════════════════════════ */
-    return (
-        <InlineCard
-            ad={ad}
-            onPlay={() => setVideoOpen(true)}
-            muted={muted}
-            setMuted={setMuted}
-        />
-    );
-}
+                                <Link href={`/ads/${ad.id}`}>
+                                    <h3 className="text-xl sm:text-2xl font-extrabold text-tolo-text group-hover:text-tolo-green transition-colors leading-tight">
+                                        {ad.title ?? 'Untitled offer'}
+                                    </h3>
+                                </Link>
 
-/* ══════════════════════════════════════════════════════════════
-   INLINE CARD
-   ══════════════════════════════════════════════════════════════ */
-function InlineCard({
-    ad,
-    onPlay,
-    muted,
-    setMuted,
-}: {
-    ad: AdvertisementData;
-    onPlay: () => void;
-    muted: boolean;
-    setMuted: (fn: (m: boolean) => boolean) => void;
-}) {
-    const prefersReducedMotion = useReducedMotion();
-    const youtubeId = extractYouTubeId(ad.video_url ?? null);
-    const hasVideo = !!youtubeId;
-    const clickable = !!ad.link_url && !hasVideo;
+                                {ad.description && (
+                                    <p className="mt-3 text-sm text-tolo-text-muted leading-relaxed line-clamp-2">
+                                        {ad.description}
+                                    </p>
+                                )}
 
-    const containerVariants = {
-        hidden: { opacity: 0, y: prefersReducedMotion ? 0 : 24 },
-        visible: {
-            opacity: 1,
-            y: 0,
-            transition: {
-                duration: 0.6,
-                ease: [0.22, 1, 0.36, 1] as const,
-                staggerChildren: prefersReducedMotion ? 0 : 0.08,
-            },
-        },
-    };
+                                <div className="mt-4 flex items-center gap-3 flex-wrap">
+                                    <span className="text-base font-bold text-tolo-green">
+                                        {ad.price_label}
+                                    </span>
+                                    {ad.tags?.slice(0, 3).map((tag) => (
+                                        <span
+                                            key={tag}
+                                            className="px-2 py-0.5 rounded-full bg-tolo-bg-soft border border-tolo-border text-[11px] text-tolo-text-muted"
+                                        >
+                                            #{tag}
+                                        </span>
+                                    ))}
+                                </div>
+                            </div>
 
-    const childVariants = {
-        hidden: { opacity: 0, y: prefersReducedMotion ? 0 : 12 },
-        visible: {
-            opacity: 1,
-            y: 0,
-            transition: { duration: 0.5, ease: [0.22, 1, 0.36, 1] as const },
-        },
-    };
+                            {/* Actions */}
+                            <div className="mt-5 flex flex-wrap items-center gap-2">
+                                <Link
+                                    href={`/ads/${ad.id}`}
+                                    className="inline-flex items-center gap-2 bg-tolo-green hover:bg-tolo-green-dark text-white font-semibold px-5 py-2.5 rounded-xl transition-all duration-300 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-tolo-green/30"
+                                >
+                                    View Details
+                                </Link>
 
-    const mediaColumn = (
-        <motion.div
-            variants={childVariants}
-            className={`relative overflow-hidden bg-black ${
-                hasVideo
-                    ? 'aspect-[9/16] md:aspect-auto md:min-h-[440px]'
-                    : 'aspect-[16/9] md:aspect-auto md:h-full'
-            }`}
-        >
-            {hasVideo ? (
-                <>
-                    <iframe
-                        src={`https://www.youtube.com/embed/${youtubeId}?autoplay=1&mute=${
-                            muted ? 1 : 0
-                        }&loop=1&playlist=${youtubeId}&controls=0&showinfo=0&rel=0&modestbranding=1&playsinline=1&disablekb=1&iv_load_policy=3`}
-                        title={ad.title}
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                        className="absolute inset-0 h-full w-full pointer-events-none"
-                    />
-                    <button
-                        type="button"
-                        aria-label={muted ? 'Unmute video' : 'Mute video'}
-                        onClick={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setMuted((m) => !m);
-                        }}
-                        className="absolute bottom-3 right-3 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition hover:bg-black/75"
-                    >
-                        {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-                    </button>
-                    <span className="absolute top-3 left-3 z-20 inline-flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-xs font-semibold text-white backdrop-blur-sm">
-                        <Play className="h-3 w-3" fill="currentColor" />
-                        Video
-                    </span>
-                </>
-            ) : ad.image ? (
-                <img
-                    src={ad.image}
-                    alt={ad.title}
-                    loading="lazy"
-                    className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-[1.04]"
-                />
-            ) : (
-                <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-tolo-green-light to-tolo-surface">
-                    <Sparkles className="h-12 w-12 text-tolo-green" />
-                </div>
-            )}
-        </motion.div>
-    );
+                                {ad.action_buttons?.includes('call') && ad.phone && (
+                                    <a
+                                        href={`tel:${ad.phone}`}
+                                        aria-label="Call advertiser"
+                                        className="inline-flex items-center gap-2 border border-tolo-border hover:border-tolo-green text-tolo-text hover:text-tolo-green px-4 py-2.5 rounded-xl transition-all duration-300 hover:-translate-y-0.5"
+                                    >
+                                        <Phone className="w-4 h-4" />
+                                        <span className="hidden sm:inline">Call</span>
+                                    </a>
+                                )}
 
-    const cardContent = (
-        <motion.div
-            variants={containerVariants}
-            initial="hidden"
-            whileInView="visible"
-            viewport={{ once: true, amount: 0.15 }}
-            whileHover={
-                prefersReducedMotion || hasVideo
-                    ? undefined
-                    : { y: -4, transition: { duration: 0.25 } }
-            }
-            className="group relative block overflow-hidden rounded-2xl border border-tolo-border bg-tolo-surface transition-shadow hover:border-tolo-green hover:shadow-xl"
-        >
-            <div className="grid gap-0 md:grid-cols-[1.2fr_1fr]">
-                {(hasVideo || ad.image) && mediaColumn}
+                                {ad.action_buttons?.includes('whatsapp') && ad.whatsapp && (
+                                    <a
+                                        href={`https://wa.me/${ad.whatsapp.replace(/\D/g, '')}`}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        aria-label="WhatsApp advertiser"
+                                        className="inline-flex items-center gap-2 border border-tolo-border hover:border-tolo-green text-tolo-text hover:text-tolo-green px-4 py-2.5 rounded-xl transition-all duration-300 hover:-translate-y-0.5"
+                                    >
+                                        <MessageCircle className="w-4 h-4" />
+                                        <span className="hidden sm:inline">WhatsApp</span>
+                                    </a>
+                                )}
 
-                <div
-                    className={`flex flex-col justify-center p-8 lg:p-10 ${
-                        !hasVideo && !ad.image ? 'md:col-span-2' : ''
-                    }`}
-                >
-                    <motion.span
-                        variants={childVariants}
-                        className="inline-block w-fit rounded-full border border-tolo-border bg-tolo-green-light px-3 py-1 text-xs font-semibold text-tolo-green"
-                    >
-                        Sponsored
-                    </motion.span>
-
-                    <motion.h3
-                        variants={childVariants}
-                        className="mt-3 text-2xl font-extrabold leading-tight text-tolo-text sm:text-3xl"
-                    >
-                        {ad.title}
-                    </motion.h3>
-
-                    {ad.description && (
-                        <motion.p
-                            variants={childVariants}
-                            className="mt-3 line-clamp-3 text-sm leading-relaxed text-tolo-text-muted sm:text-base"
-                        >
-                            {ad.description}
-                        </motion.p>
-                    )}
-
-                    {ad.cta_text && ad.link_url && (
-                        <motion.div variants={childVariants} className="mt-6">
-                            <a
-                                href={`/ad/${ad.id}/click`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex w-fit items-center gap-1.5 rounded-xl bg-tolo-green px-6 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-tolo-green-dark"
-                            >
-                                {ad.cta_text}
-                                <span aria-hidden>→</span>
-                            </a>
-                        </motion.div>
-                    )}
-                </div>
+                                {/* 🔐 BOOK NOW → route through backend for auth check */}
+                                {ad.action_buttons?.includes('booking') && (
+                                    <Link
+                                        href={`/ads/${ad.id}/book`}
+                                        className="inline-flex items-center gap-2 border border-tolo-green text-tolo-green hover:bg-tolo-green hover:text-white px-4 py-2.5 rounded-xl transition-all duration-300 hover:-translate-y-0.5"
+                                    >
+                                        Book Now
+                                    </Link>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                </motion.div>
             </div>
-
-            <motion.div
-                className="absolute bottom-0 left-0 h-[3px] bg-gradient-to-r from-tolo-green via-tolo-yellow to-tolo-green"
-                initial={{ width: '0%' }}
-                whileInView={{ width: '100%' }}
-                viewport={{ once: true }}
-                transition={{ duration: 1, ease: 'easeOut', delay: 0.3 }}
-            />
-        </motion.div>
-    );
-
-    return clickable ? (
-        <a
-            href={`/ad/${ad.id}/click`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="block"
-        >
-            {cardContent}
-        </a>
-    ) : (
-        cardContent
+        </section>
     );
 }

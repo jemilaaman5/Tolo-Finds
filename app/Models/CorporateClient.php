@@ -84,6 +84,14 @@ class CorporateClient extends Model
             'has_tin_doc'         => (bool) $this->tin_document,
             'logo_url'            => $this->logo ? asset('storage/' . $this->logo) : null,
 
+            // ADDED THE DOCUMENT URLs HERE
+            'license_doc_url'     => $this->license_document 
+                ? route('client-management.corporate.document', ['client' => $this->id, 'type' => 'license']) 
+                : null,
+            'tin_doc_url'         => $this->tin_document 
+                ? route('client-management.corporate.document', ['client' => $this->id, 'type' => 'tin']) 
+                : null,
+
             'status'              => $this->status,
             'rejection_reason'    => $this->rejection_reason,
             'admin_notes'         => $this->admin_notes,

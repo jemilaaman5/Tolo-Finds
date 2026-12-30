@@ -15,13 +15,13 @@ interface Props {
     status: number;
 }
 
-const CONFIG: Record<
+const CONFIG: Record<   
     number,
     {
         code: string;
         title: string;
         description: string;
-        Icon: typeof AlertCircle;
+        Icon: typeof AlertCircle; 
         accent: string;
     }
 > = {

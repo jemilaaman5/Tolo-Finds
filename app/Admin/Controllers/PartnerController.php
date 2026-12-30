@@ -21,11 +21,7 @@ class PartnerController extends AdminController
         $grid->column('id', __('ID'))->sortable();
         $grid->column('sort_order', __('Sort Order'))->text()->sortable();
 
-        $grid->column('logo', __('Logo'))->display(function ($logo) {
-            return $logo
-                ? "<img src='".(str_starts_with($logo, 'http') ? $logo : asset('storage/' . $logo))."' width='40' style='border-radius:6px; object-fit:contain;' />"
-                : __('No Logo');
-        });
+
 
         $grid->column('name', __('Name'))->sortable()->searchable();
         $grid->column('partnership_type', __('Type'))->sortable();

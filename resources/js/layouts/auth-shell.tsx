@@ -12,8 +12,8 @@ interface Props {
 
 /* Compact trust signals — 3 short one-liners */
 const HIGHLIGHTS = [
-  '500+ verified providers',
-  'Escrow-secured payments',
+  '15+ verified providers',
+  'Secured payments',
   '24/7 Call Center — 4141',
 ];
 

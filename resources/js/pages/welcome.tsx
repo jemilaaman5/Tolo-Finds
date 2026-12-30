@@ -1,11 +1,16 @@
 import SiteLayout from '@/layouts/site-layout';
-import { Link } from '@inertiajs/react';
+import { Head, Link } from '@inertiajs/react';
 import { useState, useEffect, useRef } from 'react';
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion, useReducedMotion, AnimatePresence } from 'framer-motion';
 import { useServiceCategories } from '@/hooks/useServiceCategories';
 import CategoryCard from '@/components/category-card';
 import AdvertisementBanner from '@/components/advertisement-banner';
-import type { Partner, BlogItem } from '@/types';
+import FeaturedAdsStrip from '@/components/featured-ads-strip';
+import type {
+    Partner,
+    ServiceCategory,
+    AdvertisementData,
+} from '@/types';
 import {
     fadeUp,
     staggerContainer,
@@ -13,72 +18,198 @@ import {
     viewportOnce,
 } from '@/lib/motion';
 
-interface AdvertisementData {
+/* ══════════════════════════════════════════════════════════════
+   HERO SLIDESHOW CONFIG
+   ══════════════════════════════════════════════════════════════ */
+
+const HERO_IMAGES = [
+    '/images/img1.png',
+    '/images/img2.png',
+    '/images/img3.png',
+    '/images/img4.png',
+];
+
+const SLIDE_DURATION = 6000;
+const CROSSFADE_MS   = 1800;
+
+/* ══════════════════════════════════════════════════════════════
+   SMART TEXT ANIMATION CONFIG
+   ══════════════════════════════════════════════════════════════ */
+
+// The sentences that will be typed out sequentially.
+const ROTATING_SENTENCES = [
+    'Find Trusted.',
+    'Book Easily.',
+    'Get It Done.',
+];
+
+/* ══════════════════════════════════════════════════════════════
+   TYPES
+   ══════════════════════════════════════════════════════════════ */
+
+interface NewsItem {
     id: number;
     title: string;
-    description: string;
-    image: string | null;
-    video_url?: string | null;
-    link_url: string | null;
-    cta_text: string | null;
+    category: string | null;
+    short_description: string | null;
+    banner_url: string | null;
+    pin_to_home: boolean;
+    published_at: string | null;
 }
 
 interface Props {
     partners: Partner[];
-    latestBlogs: BlogItem[];
+    categories: ServiceCategory[];
     topAd?: AdvertisementData | null;
+    midAd?: AdvertisementData | null;
+    featuredAds?: AdvertisementData[];
     bottomAd?: AdvertisementData | null;
+    latestNews?: NewsItem[];
 }
 
-export default function Welcome({ partners, latestBlogs, topAd, bottomAd }: Props) {
+/* ══════════════════════════════════════════════════════════════
+   PAGE
+   ══════════════════════════════════════════════════════════════ */
+
+export default function Welcome({
+    partners,
+    categories = [],
+    topAd,
+    midAd,
+    featuredAds = [],
+    bottomAd,
+    latestNews = [],
+}: Props) {
     return (
-        <SiteLayout title="Find Trusted Local Services in Ethiopia">
-            <Hero />
+        <>
+            <Head title="Search Local Services in Ethiopia" />
+            <SiteLayout>
+                <Hero />
 
-            {topAd && <AdvertisementBanner ad={topAd} />}
+                {/* 1️⃣ TOP BANNER */}
+                {topAd && <AdvertisementBanner ad={topAd} placement="top" />}
 
-            <FeaturedCategories />
-            <HowItWorks />
-            <Partners partners={partners} />
-            <LatestBlogs blogs={latestBlogs} />
+                <FeaturedCategories categories={categories} />
+                <HowItWorks />
 
-            {bottomAd && (
-                <section className="bg-tolo-bg-soft">
-                    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 lg:py-16">
-                        <AdvertisementBanner ad={bottomAd} />
-                    </div>
-                </section>
-            )}
+                {/* 2️⃣ FEATURED ADS GRID */}
+                {featuredAds.length > 0 && (
+                    <FeaturedAdsStrip
+                        ads={featuredAds}
+                        title="Featured Offers"
+                        subtitle="Hand-picked deals and promotions from our trusted partners."
+                    />
+                )}
 
-            <CTASection />
-        </SiteLayout>
+                <Partners partners={partners} />
+
+                {/* 2️⃣b LATEST NEWS */}
+                {latestNews.length > 0 && <LatestNewsSection news={latestNews} />}
+
+                {/* 3️⃣ MID CONTENT BANNER */}
+                {midAd && <AdvertisementBanner ad={midAd} placement="mid" />}
+
+                {/* 4️⃣ BOTTOM BANNER */}
+                {bottomAd && <AdvertisementBanner ad={bottomAd} placement="bottom" />}
+
+                <CTASection />
+            </SiteLayout>
+        </>
+    );
+}
+
+/* ══════════════════════════════════════════════════════════════
+   SMART TEXT ANIMATION
+   Types out the slogan letter-by-letter, pauses, then deletes it
+   before moving to the next sentence. Includes a blinking cursor.
+   ══════════════════════════════════════════════════════════════ */
+
+function SmartTextAnimation({ reduce }: { reduce: boolean }) {
+    const [index, setIndex] = useState(0);
+    const [subIndex, setSubIndex] = useState(0);
+    const [isDeleting, setIsDeleting] = useState(false);
+    const [blink, setBlink] = useState(true);
+
+    // Typing / Deleting logic
+    useEffect(() => {
+        if (reduce) return;
+
+        const currentSentence = ROTATING_SENTENCES[index];
+
+        // If we've finished typing the sentence, wait before deleting
+        if (!isDeleting && subIndex === currentSentence.length) {
+            const timeout = setTimeout(() => setIsDeleting(true), 2500);
+            return () => clearTimeout(timeout);
+        }
+
+        // If we've finished deleting, move to next sentence
+        if (isDeleting && subIndex === 0) {
+            setIsDeleting(false);
+            setIndex((prev) => (prev + 1) % ROTATING_SENTENCES.length);
+            return;
+        }
+
+        // Typing speed vs Deleting speed
+        const timeout = setTimeout(
+            () => {
+                setSubIndex((prev) => prev + (isDeleting ? -1 : 1));
+            },
+            isDeleting ? 30 : Math.random() * 60 + 60 // slightly slower for reading
+        );
+
+        return () => clearTimeout(timeout);
+    }, [subIndex, isDeleting, index, reduce]);
+
+    // Cursor blinking logic
+    useEffect(() => {
+        if (reduce) return;
+        const interval = setInterval(() => setBlink((v) => !v), 500);
+        return () => clearInterval(interval);
+    }, [reduce]);
+
+    if (reduce) {
+        return <span className="text-tolo-yellow">{ROTATING_SENTENCES[0]}</span>;
+    }
+
+    return (
+        <span className="relative inline-flex items-center text-tolo-yellow">
+            {ROTATING_SENTENCES[index].substring(0, subIndex)}
+            <motion.span
+                aria-hidden
+                className="ml-1 inline-block h-[0.8em] w-[4px] bg-tolo-yellow"
+                animate={{ opacity: blink ? 1 : 0 }}
+                transition={{ duration: 0.1 }}
+            />
+        </span>
     );
 }
 
 /* ══════════════════════════════════════════════════════════════
    HERO
+   Full-width hero with crossfading background images, animated
+   floating particles, and a smart typing headline.
    ══════════════════════════════════════════════════════════════ */
+
 function Hero() {
-    const [query, setQuery] = useState('');
+    const [slide, setSlide] = useState(0);
     const reduce = useReducedMotion();
 
-    const handleSearch = (e: React.FormEvent) => {
-        e.preventDefault();
-        const q = query.trim();
-        if (!q) return;
-        window.location.href = `/search?q=${encodeURIComponent(q)}`;
-    };
+    // Auto-advance slideshow (unless reduced-motion).
+    useEffect(() => {
+        if (reduce) return;
+        const id = setInterval(() => {
+            setSlide((i) => (i + 1) % HERO_IMAGES.length);
+        }, SLIDE_DURATION);
+        return () => clearInterval(id);
+    }, [reduce]);
 
+    // Stagger container for hero content entrance.
     const heroStagger = {
         hidden: {},
-        visible: {
-            transition: {
-                staggerChildren: 0.12,
-                delayChildren: 0.1,
-            },
-        },
+        visible: { transition: { staggerChildren: 0.12, delayChildren: 0.1 } },
     };
 
+    // Individual hero child fade-up (disabled when reduced-motion).
     const heroChild = reduce
         ? { hidden: {}, visible: {} }
         : {
@@ -91,85 +222,116 @@ function Hero() {
           };
 
     return (
-        <section className="relative overflow-hidden bg-gradient-to-b from-tolo-green-light to-tolo-bg">
+        <section className="relative overflow-hidden bg-tolo-bg">
+            {/* Background slideshow layers */}
+            <div className="absolute inset-0" aria-hidden="true">
+                {HERO_IMAGES.map((src, i) => (
+                    <div
+                        key={src}
+                        className="absolute inset-0 bg-cover bg-center bg-no-repeat will-change-[opacity,transform]"
+                        style={{
+                            backgroundImage: `url('${src}')`,
+                            opacity: i === slide ? 1 : 0,
+                            transform: i === slide ? 'scale(1.06)' : 'scale(1)',
+                            filter: 'brightness(1.08) saturate(1.12)',
+                            transition: `opacity ${CROSSFADE_MS}ms ease-in-out, transform ${
+                                SLIDE_DURATION + CROSSFADE_MS
+                            }ms linear`,
+                        }}
+                    />
+                ))}
+            </div>
+
+            {/* Dark gradient overlay for text readability */}
             <div
-                className="absolute inset-0 bg-cover bg-center bg-no-repeat"
-                style={{ backgroundImage: "url('/images/addis.jpg')" }}
-                aria-hidden="true"
-            />
-            <div
-                className="absolute inset-0 bg-gradient-to-b from-tolo-green-light/90 to-tolo-bg/95"
+                className="absolute inset-0 bg-gradient-to-r from-black/75 via-black/45 to-transparent"
                 aria-hidden="true"
             />
 
-            <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-24">
-                <motion.div
-                    className="max-w-3xl"
-                    initial="hidden"
-                    animate="visible"
-                    variants={heroStagger}
-                >
+            {/* Floating particles (skipped when reduced-motion) */}
+            {!reduce && (
+                <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
+                    {[
+                        { top: '18%', left: '8%',  size: 6, delay: 0,   duration: 6 },
+                        { top: '72%', left: '18%', size: 4, delay: 1.2, duration: 7 },
+                        { top: '30%', left: '82%', size: 5, delay: 0.6, duration: 8 },
+                        { top: '62%', left: '88%', size: 3, delay: 2,   duration: 5 },
+                        { top: '45%', left: '60%', size: 4, delay: 1.5, duration: 6.5 },
+                    ].map((p, i) => (
+                        <motion.span
+                            key={i}
+                            className="absolute rounded-full bg-tolo-yellow/70 shadow-[0_0_12px_4px_rgba(250,204,21,0.5)]"
+                            style={{ top: p.top, left: p.left, width: p.size, height: p.size }}
+                            animate={{ y: [0, -18, 0], opacity: [0.3, 1, 0.3], scale: [1, 1.3, 1] }}
+                            transition={{ duration: p.duration, delay: p.delay, repeat: Infinity, ease: 'easeInOut' }}
+                        />
+                    ))}
+                </div>
+            )}
+
+            {/* Hero content */}
+            <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-24 lg:py-36">
+                <motion.div className="max-w-3xl" initial="hidden" animate="visible" variants={heroStagger}>
+                    {/* "Now live" badge */}
                     <motion.span
                         variants={heroChild}
-                        className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-tolo-surface border border-tolo-border text-xs font-semibold text-tolo-green mb-5"
+                        className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 backdrop-blur-sm border border-white/30 text-xs font-semibold text-white mb-6"
                     >
-                        Trusted across Ethiopia
+                        <span className="w-1.5 h-1.5 rounded-full bg-tolo-yellow animate-pulse" />
+                        Now live in Addis Ababa
                     </motion.span>
 
+                    {/* Main headline with Smart Text Animation */}
                     <motion.h1
                         variants={heroChild}
-                        className="text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-tolo-text leading-tight"
+                        className="text-5xl sm:text-6xl lg:text-7xl font-extrabold tracking-tight text-white leading-[1.1] drop-shadow-lg"
                     >
-                        Find Trusted. <span className="text-tolo-green">Book Easily.</span>{' '}
-                        <span className="text-tolo-yellow">Get It Done.</span>
+                        <span className="block mb-2">TOLO Finds.</span>
+                        {/* 
+                          We use min-h to reserve vertical space so the layout 
+                          doesn't jump as the text is typed and deleted. 
+                        */}
+                        <span className="block text-4xl sm:text-5xl lg:text-6xl min-h-[1.2em]">
+                            <SmartTextAnimation reduce={!!reduce} />
+                        </span>
                     </motion.h1>
 
-                    <motion.p
-                        variants={heroChild}
-                        className="mt-6 text-lg text-tolo-text-muted max-w-2xl"
-                    >
-                        Discover verified local service providers in Addis Ababa and across Ethiopia — all in one place.
+                    {/* Subheadline */}
+                    <motion.p variants={heroChild} className="mt-8 text-lg sm:text-xl text-white/90 max-w-xl leading-relaxed drop-shadow">
+                        Discover verified local service providers in Addis Ababa. Book in minutes and pay securely in the app.
                     </motion.p>
 
-                    <motion.form
-                        variants={heroChild}
-                        onSubmit={handleSearch}
-                        className="mt-8 flex flex-col sm:flex-row gap-3 bg-tolo-surface rounded-2xl p-2 border border-tolo-border shadow-sm max-w-2xl"
-                    >
-                        <input
-                            type="text"
-                            value={query}
-                            onChange={(e) => setQuery(e.target.value)}
-                            placeholder="What service do you need? (e.g., Plumber, Cleaner)"
-                            className="flex-1 px-4 py-3 rounded-xl outline-none text-tolo-text placeholder-tolo-text-muted bg-transparent"
-                        />
-                        <motion.button
-                            type="submit"
-                            whileHover={{ scale: 1.03 }}
-                            whileTap={{ scale: 0.97 }}
-                            className="bg-tolo-green hover:bg-tolo-green-dark text-white font-semibold px-6 py-3 rounded-xl transition flex items-center justify-center gap-2"
+                    {/* Primary CTAs */}
+                    <motion.div variants={heroChild} className="mt-10 flex flex-wrap items-center gap-4">
+                        <Link
+                            href="/services"
+                            className="inline-flex items-center justify-center rounded-xl bg-tolo-green px-8 py-4 text-base font-semibold text-white shadow-lg transition-all duration-300 hover:-translate-y-1 hover:bg-tolo-green-dark hover:shadow-tolo-green/30"
                         >
-                            Find a Service
-                        </motion.button>
-                    </motion.form>
-
-                    <motion.div
-                        variants={heroChild}
-                        className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-2"
-                    >
+                            Browse Services
+                        </Link>
                         <Link
                             href="/providers/register"
-                            className="text-sm font-semibold text-tolo-text hover:text-tolo-green underline underline-offset-4"
+                            className="inline-flex items-center justify-center rounded-xl border border-white/30 bg-white/10 px-8 py-4 text-base font-semibold text-white backdrop-blur-sm transition-all duration-300 hover:-translate-y-1 hover:bg-white hover:text-tolo-green"
                         >
-                            Become a Provider →
+                            Become a Provider
                         </Link>
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-tolo-text-muted">
-                            <span>500+ Verified Providers</span>
-                            <span>4.8 Average Rating</span>
-                            <span>Serving All of Ethiopia</span>
-                        </div>
                     </motion.div>
                 </motion.div>
+            </div>
+
+            {/* Slide indicator dots */}
+            <div className="absolute bottom-8 left-1/2 -translate-x-1/2 flex gap-2 z-10">
+                {HERO_IMAGES.map((_, i) => (
+                    <button
+                        key={i}
+                        type="button"
+                        aria-label={`Show slide ${i + 1}`}
+                        onClick={() => setSlide(i)}
+                        className={`h-1.5 rounded-full transition-all duration-500 ${
+                            i === slide ? 'w-8 bg-white' : 'w-2 bg-white/40 hover:bg-white/70'
+                        }`}
+                    />
+                ))}
             </div>
         </section>
     );
@@ -178,8 +340,15 @@ function Hero() {
 /* ══════════════════════════════════════════════════════════════
    FEATURED CATEGORIES
    ══════════════════════════════════════════════════════════════ */
-function FeaturedCategories() {
-    const { featured, categories } = useServiceCategories();
+
+function FeaturedCategories({ categories: propCategories }: { categories?: ServiceCategory[] }) {
+    const { categories: hookCategories } = useServiceCategories();
+
+    const categories: ServiceCategory[] =
+        propCategories && propCategories.length > 0 ? propCategories : hookCategories;
+
+    const featured: ServiceCategory[] = Array.isArray(categories) ? categories.slice(0, 4) : [];
+
     const reduce = useReducedMotion();
 
     return (
@@ -193,26 +362,36 @@ function FeaturedCategories() {
                     variants={fadeUp}
                 >
                     <h2 className="text-3xl sm:text-4xl font-extrabold text-tolo-text">
-                        Explore Our Core Services
+                        Core Services Categories
                     </h2>
                     <p className="mt-3 text-tolo-text-muted">
                         Professional help for every corner of your home, office, and daily life.
                     </p>
                 </motion.div>
 
-                <motion.div
-                    className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6"
-                    initial={reduce ? false : 'hidden'}
-                    whileInView={reduce ? undefined : 'visible'}
-                    viewport={viewportOnce}
-                    variants={staggerContainer}
-                >
-                    {featured.map((cat) => (
-                        <motion.div key={cat.slug} variants={scaleIn}>
-                            <CategoryCard category={cat} />
-                        </motion.div>
-                    ))}
-                </motion.div>
+                {featured.length === 0 ? (
+                    <div className="text-center py-12 bg-tolo-bg-soft border border-tolo-border rounded-2xl max-w-2xl mx-auto">
+                        <div className="text-4xl mb-3">🔍</div>
+                        <h3 className="font-bold text-lg text-tolo-text">No categories yet</h3>
+                        <p className="mt-2 text-sm text-tolo-text-muted">
+                            Service categories will appear here as soon as they are added.
+                        </p>
+                    </div>
+                ) : (
+                    <motion.div
+                        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6"
+                        initial={reduce ? false : 'hidden'}
+                        whileInView={reduce ? undefined : 'visible'}
+                        viewport={viewportOnce}
+                        variants={staggerContainer}
+                    >
+                        {featured.map((cat) => (
+                            <motion.div key={cat.slug} variants={scaleIn}>
+                                <CategoryCard category={cat} />
+                            </motion.div>
+                        ))}
+                    </motion.div>
+                )}
 
                 <motion.div
                     className="text-center mt-10"
@@ -236,22 +415,11 @@ function FeaturedCategories() {
 /* ══════════════════════════════════════════════════════════════
    HOW IT WORKS
    ══════════════════════════════════════════════════════════════ */
+
 const STEPS = [
-    {
-        n: '1',
-        title: 'Search & Compare',
-        desc: 'Enter your requirement and browse through profiles of verified local experts.',
-    },
-    {
-        n: '2',
-        title: 'Book with Confidence',
-        desc: 'Review ratings, clear pricing, and book your service instantly.',
-    },
-    {
-        n: '3',
-        title: 'Get It Done',
-        desc: 'Sit back while professional service providers handle the job safely and efficiently.',
-    },
+    { n: '1', title: 'Search & Compare', desc: 'Enter your requirement and browse through profiles of verified local experts.' },
+    { n: '2', title: 'Book with Confidence', desc: 'Review ratings, clear pricing, and book your service instantly.' },
+    { n: '3', title: 'Get It Done', desc: 'Sit back while professional service providers handle the job safely and efficiently.' },
 ];
 
 function HowItWorks() {
@@ -297,9 +465,7 @@ function HowItWorks() {
                                 {s.n}
                             </motion.div>
                             <h3 className="font-bold text-xl text-tolo-text">{s.title}</h3>
-                            <p className="mt-3 text-sm text-tolo-text-muted leading-relaxed">
-                                {s.desc}
-                            </p>
+                            <p className="mt-3 text-sm text-tolo-text-muted leading-relaxed">{s.desc}</p>
                         </motion.div>
                     ))}
                 </motion.div>
@@ -324,110 +490,14 @@ function HowItWorks() {
 }
 
 /* ══════════════════════════════════════════════════════════════
-   PARTNERS CAROUSEL
+   LATEST NEWS
    ══════════════════════════════════════════════════════════════ */
-function Partners({ partners }: { partners: Partner[] }) {
-    const scrollerRef = useRef<HTMLDivElement>(null);
 
-    useEffect(() => {
-        const el = scrollerRef.current;
-        if (!el || partners.length === 0) return;
-
-        let frame: number;
-        let offset = 0;
-        const speed = 0.5;
-
-        const tick = () => {
-            offset += speed;
-            if (offset >= el.scrollWidth / 2) offset = 0;
-            el.scrollLeft = offset;
-            frame = requestAnimationFrame(tick);
-        };
-
-        frame = requestAnimationFrame(tick);
-        return () => cancelAnimationFrame(frame);
-    }, [partners.length]);
-
-    if (partners.length === 0) return null;
+function LatestNewsSection({ news }: { news: NewsItem[] }) {
+    const reduce = useReducedMotion();
 
     return (
         <section className="py-16 lg:py-20 bg-tolo-bg">
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mb-10">
-                <motion.div
-                    className="text-center max-w-2xl mx-auto"
-                    initial="hidden"
-                    whileInView="visible"
-                    viewport={viewportOnce}
-                    variants={fadeUp}
-                >
-                    <span className="inline-block px-3 py-1 rounded-full bg-tolo-green-light border border-tolo-border text-xs font-semibold text-tolo-green mb-3">
-                        Trusted Partners
-                    </span>
-                    <h2 className="text-3xl sm:text-4xl font-extrabold text-tolo-text">
-                        Loved by Customers & Providers
-                    </h2>
-                    <p className="mt-3 text-tolo-text-muted">
-                        Real stories from partners and businesses building with TOLO Finds every day.
-                    </p>
-                </motion.div>
-            </div>
-
-            <div
-                ref={scrollerRef}
-                className="overflow-x-hidden whitespace-nowrap select-none"
-                style={{ scrollBehavior: 'auto' }}
-            >
-                <div className="inline-flex gap-6 px-6">
-                    {[...partners, ...partners].map((p, i) => {
-                        const inner = (
-                            <div
-                                className="shrink-0 w-64 h-40 flex items-center justify-center bg-tolo-surface border border-tolo-border rounded-2xl px-6 hover:border-tolo-green transition-colors"
-                                title={p.name}
-                            >
-                                {p.logo_url ? (
-                                    <img
-                                        src={p.logo_url}
-                                        alt={p.name}
-                                        loading="lazy"
-                                        className="max-h-28 max-w-full object-contain"
-                                    />
-                                ) : (
-                                    <span className="text-base font-bold text-tolo-text text-center">
-                                        {p.name}
-                                    </span>
-                                )}
-                            </div>
-                        );
-
-                        return p.website_url ? (
-                            <a
-                                key={`${p.id}-${i}`}
-                                href={p.website_url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                            >
-                                {inner}
-                            </a>
-                        ) : (
-                            <div key={`${p.id}-${i}`}>{inner}</div>
-                        );
-                    })}
-                </div>
-            </div>
-        </section>
-    );
-}
-
-/* ══════════════════════════════════════════════════════════════
-   LATEST BLOGS
-   ══════════════════════════════════════════════════════════════ */
-function LatestBlogs({ blogs }: { blogs: BlogItem[] }) {
-    const reduce = useReducedMotion();
-
-    if (blogs.length === 0) return null;
-
-    return (
-        <section className="py-16 lg:py-20 bg-tolo-green-light">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                 <motion.div
                     className="flex items-end justify-between mb-10 flex-wrap gap-4"
@@ -437,21 +507,22 @@ function LatestBlogs({ blogs }: { blogs: BlogItem[] }) {
                     variants={fadeUp}
                 >
                     <div>
-                        <span className="inline-block px-3 py-1 rounded-full bg-tolo-surface border border-tolo-border text-xs font-semibold text-tolo-green mb-3">
-                            From the Blog
+                        <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-tolo-yellow/15 border border-tolo-yellow/30 text-xs font-semibold text-tolo-yellow mb-3">
+                            <span className="w-1.5 h-1.5 rounded-full bg-tolo-yellow animate-pulse" />
+                            TOLO News
                         </span>
                         <h2 className="text-3xl sm:text-4xl font-extrabold text-tolo-text">
-                            Latest Insights
+                            Latest Updates
                         </h2>
                         <p className="mt-2 text-tolo-text-muted">
-                            Tips, guides, and stories from the TOLO Finds community.
+                            Announcements, promos, and important updates from TOLO Finds.
                         </p>
                     </div>
                     <Link
-                        href="/blog"
+                        href="/news"
                         className="text-sm font-semibold text-tolo-green hover:text-tolo-green-dark underline underline-offset-4"
                     >
-                        View all articles →
+                        View all news →
                     </Link>
                 </motion.div>
 
@@ -462,21 +533,24 @@ function LatestBlogs({ blogs }: { blogs: BlogItem[] }) {
                     viewport={viewportOnce}
                     variants={staggerContainer}
                 >
-                    {blogs.map((post) => (
+                    {news.map((post) => (
                         <motion.article
                             key={post.id}
                             variants={fadeUp}
-                            whileHover={{
-                                y: -8,
-                                transition: { duration: 0.25 },
-                            }}
-                            className="group bg-tolo-surface border border-tolo-border rounded-2xl overflow-hidden hover:border-tolo-green hover:shadow-lg transition-all flex flex-col"
+                            whileHover={{ y: -8, transition: { duration: 0.25 } }}
+                            className="group relative bg-tolo-surface border border-tolo-border rounded-2xl overflow-hidden hover:border-tolo-green hover:shadow-lg transition-all flex flex-col"
                         >
-                            <Link href={`/blog/${post.slug}`} className="block">
+                            {post.pin_to_home && (
+                                <span className="absolute top-3 left-3 z-10 inline-flex items-center gap-1 rounded-full bg-tolo-yellow px-2 py-0.5 text-[10px] font-bold uppercase text-white shadow-md">
+                                    📌 Pinned
+                                </span>
+                            )}
+
+                            <Link href={`/news/${post.id}`} className="block">
                                 <div className="aspect-[16/10] overflow-hidden bg-tolo-bg-soft">
-                                    {post.featured_image ? (
+                                    {post.banner_url ? (
                                         <img
-                                            src={post.featured_image}
+                                            src={post.banner_url}
                                             alt={post.title}
                                             loading="lazy"
                                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
@@ -498,30 +572,31 @@ function LatestBlogs({ blogs }: { blogs: BlogItem[] }) {
                                             {post.category}
                                         </span>
                                     )}
-                                    {post.date && (
+                                    {post.published_at && (
                                         <span>
-                                            {new Date(post.date).toLocaleDateString('en-US', {
+                                            {new Date(post.published_at).toLocaleDateString('en-US', {
                                                 month: 'short',
                                                 day: 'numeric',
                                                 year: 'numeric',
                                             })}
                                         </span>
                                     )}
-                                    <span>· {post.read_time} min read</span>
                                 </div>
 
-                                <Link href={`/blog/${post.slug}`}>
-                                    <h3 className="font-bold text-lg text-tolo-text group-hover:text-tolo-green transition-colors leading-snug">
+                                <Link href={`/news/${post.id}`}>
+                                    <h3 className="font-bold text-lg text-tolo-text group-hover:text-tolo-green transition-colors leading-snug line-clamp-2">
                                         {post.title}
                                     </h3>
                                 </Link>
 
-                                <p className="mt-2 text-sm text-tolo-text-muted leading-relaxed line-clamp-2 flex-1">
-                                    {post.excerpt}
-                                </p>
+                                {post.short_description && (
+                                    <p className="mt-2 text-sm text-tolo-text-muted leading-relaxed line-clamp-2 flex-1">
+                                        {post.short_description}
+                                    </p>
+                                )}
 
                                 <Link
-                                    href={`/blog/${post.slug}`}
+                                    href={`/news/${post.id}`}
                                     className="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-tolo-green hover:text-tolo-green-dark transition-colors"
                                 >
                                     Read more →
@@ -536,13 +611,136 @@ function LatestBlogs({ blogs }: { blogs: BlogItem[] }) {
 }
 
 /* ══════════════════════════════════════════════════════════════
+   PARTNERS
+   ══════════════════════════════════════════════════════════════ */
+
+function Partners({ partners }: { partners: Partner[] }) {
+    const safePartners: Partner[] = Array.isArray(partners) ? partners : [];
+    const reduce = useReducedMotion();
+
+    const containerRef = useRef<HTMLDivElement>(null);
+    const singleRowRef = useRef<HTMLDivElement>(null);
+    const [shouldMarquee, setShouldMarquee] = useState(false);
+
+    useEffect(() => {
+        const container = containerRef.current;
+        const row = singleRowRef.current;
+        if (!container || !row) return;
+
+        const measure = () => {
+            const overflows = row.scrollWidth > container.clientWidth;
+            setShouldMarquee(overflows);
+        };
+
+        measure();
+
+        const ro = new ResizeObserver(measure);
+        ro.observe(container);
+        ro.observe(row);
+
+        return () => ro.disconnect();
+    }, [safePartners.length]);
+
+    if (safePartners.length === 0) return null;
+
+    const displayList = shouldMarquee ? [...safePartners, ...safePartners] : safePartners;
+
+    const renderCard = (p: Partner, key: string) => {
+        const inner = (
+            <div
+                className="shrink-0 w-64 h-40 flex items-center justify-center bg-tolo-surface border border-tolo-border rounded-2xl px-6 hover:border-tolo-green transition-colors"
+                title={p.name}
+            >
+                {p.logo_url ? (
+                    <img
+                        src={p.logo_url}
+                        alt={p.name}
+                        loading="lazy"
+                        className="max-h-28 max-w-full object-contain"
+                    />
+                ) : (
+                    <span className="text-base font-bold text-tolo-text text-center">
+                        {p.name}
+                    </span>
+                )}
+            </div>
+        );
+
+        return p.website_url ? (
+            <a key={key} href={p.website_url} target="_blank" rel="noopener noreferrer">
+                {inner}
+            </a>
+        ) : (
+            <div key={key}>{inner}</div>
+        );
+    };
+
+    return (
+        <section className="py-16 lg:py-20 bg-tolo-bg overflow-hidden">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mb-10">
+                <motion.div
+                    className="text-center max-w-2xl mx-auto"
+                    initial={reduce ? false : 'hidden'}
+                    whileInView={reduce ? undefined : 'visible'}
+                    viewport={viewportOnce}
+                    variants={fadeUp}
+                >
+                    <h2 className="text-3xl sm:text-4xl font-extrabold text-tolo-text">
+                        Trusted Partners
+                    </h2>
+                    <p className="mt-3 text-tolo-text-muted">
+                        Real stories from partners and businesses building with TOLO Finds every day.
+                    </p>
+                </motion.div>
+            </div>
+
+            <div ref={containerRef} className="relative">
+                <div
+                    ref={singleRowRef}
+                    aria-hidden
+                    className="flex flex-nowrap gap-6 w-max pointer-events-none"
+                    style={{
+                        position: 'absolute',
+                        visibility: 'hidden',
+                        whiteSpace: 'nowrap',
+                        top: 0,
+                        left: 0,
+                    }}
+                >
+                    {safePartners.map((p, i) => renderCard(p, `measure-${p.id}-${i}`))}
+                </div>
+
+                {reduce || !shouldMarquee ? (
+                    <div className="flex flex-nowrap justify-center gap-6 px-4 sm:px-6 lg:px-8 overflow-hidden">
+                        {safePartners.map((p, i) => renderCard(p, `${p.id}-${i}`))}
+                    </div>
+                ) : (
+                    <motion.div
+                        className="flex flex-nowrap gap-6 w-max"
+                        animate={{ x: ['0%', '-50%'] }}
+                        transition={{
+                            duration: safePartners.length * 4,
+                            ease: 'linear',
+                            repeat: Infinity,
+                        }}
+                    >
+                        {displayList.map((p, i) => renderCard(p, `${p.id}-${i}`))}
+                    </motion.div>
+                )}
+            </div>
+        </section>
+    );
+}
+
+/* ══════════════════════════════════════════════════════════════
    FINAL CTA
    ══════════════════════════════════════════════════════════════ */
+
 function CTASection() {
     const reduce = useReducedMotion();
 
     return (
-        <section className="relative overflow-hidden py-16 lg:py-20 bg-tolo-green">
+        <section className="relative overflow-hidden py-16 lg:py-20 bg-tolo-green-light">
             {!reduce && (
                 <>
                     <motion.div
@@ -567,19 +765,13 @@ function CTASection() {
                 viewport={viewportOnce}
                 variants={staggerContainer}
             >
-                <motion.h2
-                    variants={fadeUp}
-                    className="text-3xl sm:text-4xl font-extrabold text-white"
-                >
+                <motion.h2 variants={fadeUp} className="text-3xl sm:text-4xl font-extrabold text-tolo-text">
                     Ready to get things done?
                 </motion.h2>
-                <motion.p variants={fadeUp} className="mt-4 text-white/85">
+                <motion.p variants={fadeUp} className="mt-4 text-tolo-text">
                     Join thousands of customers and providers building trust across Ethiopia.
                 </motion.p>
-                <motion.div
-                    variants={fadeUp}
-                    className="mt-8 flex flex-col sm:flex-row gap-3 justify-center"
-                >
+                <motion.div variants={fadeUp} className="mt-8 flex flex-col sm:flex-row gap-3 justify-center">
                     <motion.div whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.96 }}>
                         <Link
                             href="/services"
@@ -591,7 +783,7 @@ function CTASection() {
                     <motion.div whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.96 }}>
                         <Link
                             href="/providers/register"
-                            className="block border-2 border-white text-white hover:bg-white hover:text-tolo-green font-semibold px-6 py-3 rounded-xl transition"
+                            className="block border-2 border-tolo-green hover:bg-tolo-green hover:text-white font-semibold px-6 py-3 rounded-xl transition"
                         >
                             Become a Provider
                         </Link>

@@ -1,1211 +1,909 @@
+import React, { useEffect, useState } from 'react';
 import AppLayout from '@/layouts/app-layout';
-import { Head, router, useForm } from '@inertiajs/react';
-import { useEffect, useMemo, useState } from 'react';
+import { Head, router, usePage } from '@inertiajs/react';
 import {
-    Check, ChevronLeft, ChevronRight, Info, Upload, Trash2,
-    User, IdCard, Briefcase, MapPin, DollarSign, CreditCard, FileCheck,
-    ShieldCheck, AlertTriangle,
+    FileText, Search, RefreshCw, CheckCircle2, XCircle, Clock,
+    Loader2, Mail, ChevronDown, ChevronUp,
+    User as UserIcon, Star, Wallet, TrendingUp,
+    Eye, X, Sparkles, ShieldCheck, MapPin,
+    Briefcase, Maximize2, Minimize2,
 } from 'lucide-react';
-import Swal from 'sweetalert2';
+import Swal, { SweetAlertOptions } from 'sweetalert2';
+import {
+    Card, CardContent, CardHeader, CardTitle,
+} from '@/components/ui/card';
 
-/* ─────────────────────────────────────────────────────────── */
+/* ════════════════════════════════════════════════
+ |  SweetAlert2 helpers
+ * ════════════════════════════════════════════════ */
 
-interface Service {
-    id: number;
-    title: string;
-    slug: string;
-    price: number | null;
-    price_type: string | null;
-}
+const swalBase: SweetAlertOptions = {
+    buttonsStyling: false,
+    customClass: {
+        popup: 'rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900',
+        title: 'text-lg font-semibold text-slate-900 dark:text-slate-100',
+        htmlContainer: 'text-sm text-slate-600 dark:text-slate-400',
+        confirmButton: 'inline-flex items-center justify-center h-10 px-5 rounded-lg text-sm font-semibold text-white transition-colors mx-1',
+        cancelButton: 'inline-flex items-center justify-center h-10 px-5 rounded-lg text-sm font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 mx-1',
+        actions: 'gap-2',
+    },
+};
 
-interface Category {
-    id: number;
-    name: string;
-    slug: string;
-    services: Service[];
-}
+const toastSuccess = (message: string, title = 'Success') =>
+    Swal.fire({ ...swalBase, icon: 'success', title, text: message, timer: 2200, timerProgressBar: true, showConfirmButton: false });
 
-interface Document {
+const toastError = (message: string, title = 'Something went wrong') =>
+    Swal.fire({
+        ...swalBase, icon: 'error', title, text: message, confirmButtonText: 'OK',
+        didOpen: (el) => {
+            const c = el.querySelector<HTMLButtonElement>('.swal2-confirm');
+            if (c) c.style.background = '#e11d48';
+        },
+    });
+
+const confirmAction = ({
+    title, message, confirmText = 'Yes, continue', danger = false,
+}: { title: string; message: string; confirmText?: string; danger?: boolean }) =>
+    Swal.fire({
+        ...swalBase, icon: danger ? 'warning' : 'question', title, text: message,
+        showCancelButton: true, confirmButtonText: confirmText, cancelButtonText: 'Cancel',
+        reverseButtons: true, focusCancel: true,
+        didOpen: (el) => {
+            const c = el.querySelector<HTMLButtonElement>('.swal2-confirm');
+            if (c) c.style.background = danger ? '#e11d48' : '#059669';
+        },
+    });
+
+const promptReason = async () => {
+    const res = await Swal.fire({
+        ...swalBase, icon: 'warning', title: 'Reject this document?',
+        input: 'textarea', inputPlaceholder: 'Reason (5–1000 characters)…',
+        inputAttributes: { maxlength: '1000' },
+        showCancelButton: true, confirmButtonText: 'Yes, reject', cancelButtonText: 'Cancel',
+        reverseButtons: true,
+        didOpen: (el) => {
+            const c = el.querySelector<HTMLButtonElement>('.swal2-confirm');
+            if (c) c.style.background = '#e11d48';
+        },
+    });
+    return res.isConfirmed ? { confirmed: true, reason: (res.value as string) ?? '' } : { confirmed: false, reason: '' };
+};
+
+const handleFlash = (flash?: { success?: string; error?: string }) => {
+    if (!flash) return;
+    if (flash.success) toastSuccess(flash.success);
+    else if (flash.error) toastError(flash.error);
+};
+
+/* ════════════════════════════════════════════════
+ |  Types
+ * ════════════════════════════════════════════════ */
+
+interface Doc {
     id: number;
     type: string;
-    original_name: string;
-    status: 'pending' | 'approved' | 'rejected';
-    size: number;
-}
-
-interface ProviderData {
-    id: number;
+    type_label: string;
+    original_name: string | null;
+    mime_type: string | null;
+    is_image: boolean;
+    is_pdf: boolean;
+    size_bytes: number | null;
+    size_human: string;
     status: string;
-    rejection_reason: string | null;
-    submitted_at: string | null;
-    approved_at: string | null;
-
-    id_type: string | null;
-    id_number: string | null;
-    date_of_birth: string | null;
-    gender: string | null;
-    address_line: string | null;
-    sub_city: string | null;
-    woreda: string | null;
-    city: string;
-    service_id: number | null;
-    years_of_experience: string | null;
-    bio: string | null;
-    languages_spoken: string[];
-    tools_available: boolean;
-    travel_ready: boolean;
-    pricing_model: string | null;
-    hourly_rate: number | null;
-    minimum_job_price: number | null;
-    service_radius_km: number;
-    working_days: string[];
-    working_hours_start: string | null;
-    working_hours_end: string | null;
-    accepts_instant_bookings: boolean;
-    max_jobs_per_day: number;
-    documents: Document[];
-    payment_method: {
-        method: string;
-        account_name: string;
-        account_number: string;
-        bank_name: string | null;
-    } | null;
-    consents: Record<string, boolean>;
+    notes: string | null;
+    created_at: string | null;
+    preview_url: string;
 }
 
-interface AuthUser {
+interface WalletData {
+    balance_etb: number;
+    pending_withdrawal_etb: number;
+    total_earned_etb: number;
+    total_withdrawn_etb: number;
+}
+
+interface UserRow {
     id: number;
-    name: string;
-    email: string;
+    role: string;
+    status: string;
+    user_name: string | null;
+    user_email: string | null;
+    user_phone: string | null;
+    user_avatar_emoji: string | null;
+    id_number: string | null;
+    city: string | null;
+    sub_city: string | null;
+    docs_total: number;
+    docs_pending: number;
+    docs_approved: number;
+    docs_rejected: number;
+    submitted_at: string | null;
+    rating: number;
+    jobs_completed: number;
+    is_featured: boolean;
+    is_verified_badge: boolean;
+    kyc_status: string;
+    wallet: WalletData;
+    documents: Doc[];
 }
 
-// 🗺️ Structured: city name → array of sub-cities
-type Locations = Record<string, string[]>;
+interface Paginated<T> {
+    data: T[];
+    current_page: number;
+    last_page: number;
+    total: number;
+    links: { url: string | null; label: string; active: boolean }[];
+}
 
 interface Props {
-    provider: ProviderData;
-    services: Category[];
-    locations: Locations;   // 👈 replaces cities + subCities
-    authUser: AuthUser;     // 👈 for auto-fill
-    resumeStep: number;
-    status: string;
+    providers: Paginated<UserRow>;
+    filters: { search: string; status: string; type: string };
+    types: Record<string, string>;
+    statuses: string[];
+    kpi: { total: number; pending: number; approved: number; rejected: number };
 }
 
-/* ─────────────────────────────────────────────────────────── */
+/* ════════════════════════════════════════════════
+ |  Helpers
+ * ════════════════════════════════════════════════ */
 
-const STEPS = [
-    { id: 1, title: 'Account',      icon: User },
-    { id: 2, title: 'Identity',     icon: IdCard },
-    { id: 3, title: 'Service',      icon: Briefcase },
-    { id: 4, title: 'Area & Hours', icon: MapPin },
-    { id: 5, title: 'Pricing',      icon: DollarSign },
-    { id: 6, title: 'Payment',      icon: CreditCard },
-    { id: 7, title: 'Review',       icon: FileCheck },
-];
+const statusTone = (s: string) => {
+    const k = s.toLowerCase();
+    if (k === 'approved') return 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400';
+    if (k === 'rejected') return 'bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400';
+    return 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400';
+};
 
-function toastSaved(step: number) {
-    Swal.fire({
-        toast: true,
-        position: 'top-end',
-        icon: 'success',
-        title: `Step ${step} saved`,
-        showConfirmButton: false,
-        timer: 1600,
-        timerProgressBar: true,
-    });
-}
+const statusIcon = (s: string) => {
+    const k = s.toLowerCase();
+    if (k === 'approved') return <CheckCircle2 size={11} />;
+    if (k === 'rejected') return <XCircle size={11} />;
+    return <Clock size={11} />;
+};
 
-function toastError(text?: string) {
-    Swal.fire({
-        toast: true,
-        position: 'top-end',
-        icon: 'error',
-        title: 'Could not save',
-        text: text ?? 'Please check the form and try again.',
-        showConfirmButton: false,
-        timer: 3500,
-    });
-}
+const fmtRelative = (v: string | null) => {
+    if (!v) return '—';
+    const diff = Date.now() - new Date(v).getTime();
+    const mins = Math.floor(diff / 60_000);
+    if (mins < 1) return 'just now';
+    if (mins < 60) return `${mins}m ago`;
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return `${hours}h ago`;
+    const days = Math.floor(hours / 24);
+    if (days < 30) return `${days}d ago`;
+    return new Date(v).toLocaleDateString();
+};
 
-function escapeHtml(s: string) {
-    return s
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#039;');
-}
+const fmtETB = (n: number) =>
+    new Intl.NumberFormat('en-ET', { maximumFractionDigits: 2 }).format(n ?? 0);
 
-/* ─────────────────────────────────────────────────────────── */
+/* ════════════════════════════════════════════════
+ |  Rating stars
+ * ════════════════════════════════════════════════ */
 
-export default function NewApplicationIndex({
-    provider,
-    services,
-    locations,
-    authUser,
-    resumeStep,
-    status,
-}: Props) {
-    const [step, setStep] = useState(resumeStep);
-
-    const isSubmitted = status === 'under_review' || status === 'approved';
-    const isApproved  = status === 'approved';
-    const isRejected  = status === 'rejected';
-
-    useEffect(() => {
-        if (isRejected && provider.rejection_reason) {
-            Swal.fire({
-                icon: 'error',
-                title: 'Your application was rejected',
-                html: `
-                    <p style="text-align:left; font-size:14px; margin-bottom:12px;">
-                        Please review the reason below, make the requested changes, and resubmit.
-                    </p>
-                    <div style="text-align:left; background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:12px; font-size:13px; color:#7f1d1d;">
-                        <b>Reviewer's note:</b><br/>
-                        <span style="white-space:pre-wrap;">${escapeHtml(provider.rejection_reason)}</span>
-                    </div>
-                `,
-                confirmButtonText: 'I understand',
-                confirmButtonColor: '#dc2626',
-                allowOutsideClick: false,
-            });
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
-
+function RatingStars({ value, size = 12 }: { value: number; size?: number }) {
+    const rounded = Math.round((value ?? 0) * 2) / 2;
     return (
-        <AppLayout breadcrumbs={[{ title: 'Provider Application', href: '/new-applications' }]}>
-            <Head title="Provider Application" />
-
-            <div className="mx-auto max-w-7xl p-4 md:p-6">
-                {isApproved && (
-                    <div className="mb-6 rounded-xl border border-green-300 bg-green-50 p-4 dark:border-green-900 dark:bg-green-950/40">
-                        <p className="text-sm font-semibold text-green-700 dark:text-green-300">
-                            Your application has been approved.
-                        </p>
-                        <p className="mt-1 text-sm text-green-700/80 dark:text-green-400/80">
-                            You can now receive bookings on TOLO Finds.
-                        </p>
-                    </div>
-                )}
-
-                {status === 'under_review' && (
-                    <div className="mb-6 rounded-xl border border-blue-300 bg-blue-50 p-4 dark:border-blue-900 dark:bg-blue-950/40">
-                        <p className="text-sm font-semibold text-blue-700 dark:text-blue-300">
-                            Your application is under review.
-                        </p>
-                        <p className="mt-1 text-sm text-blue-700/80 dark:text-blue-400/80">
-                            Our team will review it within 24–48 hours. You'll receive an email once a decision is made.
-                        </p>
-                    </div>
-                )}
-
-                {isRejected && (
-                    <div className="mb-6 rounded-xl border border-red-300 bg-red-50 p-5 dark:border-red-900 dark:bg-red-950/40">
-                        <div className="flex items-start gap-3">
-                            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-600 dark:text-red-400" />
-                            <div className="min-w-0 flex-1">
-                                <p className="text-sm font-semibold text-red-700 dark:text-red-300">
-                                    Your application was rejected
-                                </p>
-                                <p className="mt-1 text-sm text-red-700/80 dark:text-red-400/80">
-                                    Please review the reason below, make the requested changes, and resubmit.
-                                </p>
-
-                                {provider.rejection_reason ? (
-                                    <div className="mt-3 rounded-lg border border-red-200 bg-white p-4 dark:border-red-900 dark:bg-red-950/60">
-                                        <p className="text-xs font-bold uppercase tracking-wider text-red-700 dark:text-red-400">
-                                            Reviewer's note
-                                        </p>
-                                        <p className="mt-1.5 whitespace-pre-wrap text-sm text-red-900 dark:text-red-100">
-                                            {provider.rejection_reason}
-                                        </p>
-                                    </div>
-                                ) : (
-                                    <p className="mt-2 text-xs italic text-red-600/80 dark:text-red-400/80">
-                                        (No specific reason was provided. Please contact support.)
-                                    </p>
-                                )}
-                            </div>
-                        </div>
-                    </div>
-                )}
-
-                {/* ─── 3-column layout: Guide | Steps | Form ─── */}
-                <div className="grid gap-6 lg:grid-cols-[260px_240px_1fr]">
-                    {/* ─── Column 1: How-to guide ─── */}
-                    <aside className="hidden lg:block lg:sticky lg:top-24 lg:self-start">
-                        <div className="rounded-2xl border border-border bg-card p-5">
-                            <h3 className="mb-3 text-sm font-bold uppercase tracking-wider text-primary">
-                                📋 How to fill this form
-                            </h3>
-                            <ol className="space-y-3 text-xs leading-relaxed text-muted-foreground">
-                                <li>
-                                    <strong className="text-foreground">Step 1 – Account:</strong>{' '}
-                                    Confirm your display name exactly as it appears on your ID.
-                                </li>
-                                <li>
-                                    <strong className="text-foreground">Step 2 – Identity:</strong>{' '}
-                                    Upload clear photos of your ID (front &amp; back) and a selfie holding the ID.
-                                </li>
-                                <li>
-                                    <strong className="text-foreground">Step 3 – Service:</strong>{' '}
-                                    Pick <em>one</em> category and <em>one</em> service. You can add more after approval.
-                                </li>
-                                <li>
-                                    <strong className="text-foreground">Step 4 – Area &amp; Hours:</strong>{' '}
-                                    Set how far you'll travel and your working days.
-                                </li>
-                                <li>
-                                    <strong className="text-foreground">Step 5 – Pricing:</strong>{' '}
-                                    Choose hourly, per-job, or quote-only.
-                                </li>
-                                <li>
-                                    <strong className="text-foreground">Step 6 – Payment:</strong>{' '}
-                                    Use an account in your own name.
-                                </li>
-                                <li>
-                                    <strong className="text-foreground">Step 7 – Review:</strong>{' '}
-                                    Read carefully and accept all terms.
-                                </li>
-                            </ol>
-                            <div className="mt-4 rounded-lg bg-primary/5 p-3 text-[11px] text-primary">
-                                ⏱️ Review takes 24–48 hours. You'll get an email once approved.
-                            </div>
-                        </div>
-                    </aside>
-
-                    {/* ─── Column 2: Progress steps ─── */}
-                    <aside className="lg:sticky lg:top-24 lg:self-start">
-                        <div className="rounded-2xl border border-border bg-card p-5">
-                            <div className="mb-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                                Step {step} of {STEPS.length}
-                            </div>
-
-                            <div className="mb-5 h-1.5 overflow-hidden rounded-full bg-border">
-                                <div
-                                    className="h-full bg-primary transition-all duration-300"
-                                    style={{ width: `${(step / STEPS.length) * 100}%` }}
-                                />
-                            </div>
-
-                            <ol className="space-y-1">
-                                {STEPS.map((s) => {
-                                    const Icon = s.icon;
-                                    const active = step === s.id;
-                                    const done = step > s.id || isSubmitted;
-                                    return (
-                                        <li key={s.id}>
-                                            <button
-                                                type="button"
-                                                onClick={() =>
-                                                    !isSubmitted && s.id <= step && setStep(s.id)
-                                                }
-                                                disabled={s.id > step || isSubmitted}
-                                                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-medium transition ${
-                                                    active
-                                                        ? 'bg-primary/10 text-primary'
-                                                        : done
-                                                          ? 'text-foreground hover:bg-accent'
-                                                          : 'cursor-not-allowed text-muted-foreground'
-                                                }`}
-                                            >
-                                                <span
-                                                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${
-                                                        done || active
-                                                            ? 'bg-primary text-primary-foreground'
-                                                            : 'bg-border text-muted-foreground'
-                                                    }`}
-                                                >
-                                                    {done ? <Check className="h-4 w-4" /> : <Icon className="h-4 w-4" />}
-                                                </span>
-                                                <span>{s.title}</span>
-                                            </button>
-                                        </li>
-                                    );
-                                })}
-                            </ol>
-
-                            <div className="mt-6 flex items-start gap-2 border-t border-border pt-5 text-xs text-muted-foreground">
-                                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                                <span>Your data is encrypted and reviewed only by authorized staff.</span>
-                            </div>
-                        </div>
-                    </aside>
-
-                    {/* ─── Column 3: Form panel ─── */}
-                    <div className="rounded-2xl border border-border bg-card p-6 sm:p-8">
-                        <header className="mb-6">
-                            <h2 className="text-2xl font-extrabold">{STEPS[step - 1].title}</h2>
-                            <p className="mt-1 text-sm text-muted-foreground">{stepDescription(step)}</p>
-                        </header>
-
-                        {step === 1 && (
-                            <StepAccount
-                                authUser={authUser}
-                                onSaved={() => setStep(2)}
-                                readOnly={isSubmitted}
-                            />
-                        )}
-                        {step === 2 && (
-                            <StepIdentity
-                                provider={provider}
-                                locations={locations}
-                                onSaved={() => setStep(3)}
-                                onBack={() => setStep(1)}
-                                readOnly={isSubmitted}
-                            />
-                        )}
-                        {step === 3 && (
-                            <StepService
-                                provider={provider}
-                                categories={services}
-                                onSaved={() => setStep(4)}
-                                onBack={() => setStep(2)}
-                                readOnly={isSubmitted}
-                            />
-                        )}
-                        {step === 4 && (
-                            <StepArea provider={provider} onSaved={() => setStep(5)} onBack={() => setStep(3)} readOnly={isSubmitted} />
-                        )}
-                        {step === 5 && (
-                            <StepPricing provider={provider} onSaved={() => setStep(6)} onBack={() => setStep(4)} readOnly={isSubmitted} />
-                        )}
-                        {step === 6 && (
-                            <StepPayment provider={provider} onSaved={() => setStep(7)} onBack={() => setStep(5)} readOnly={isSubmitted} />
-                        )}
-                        {step === 7 && (
-                            <StepReview provider={provider} onBack={() => setStep(6)} isSubmitted={isSubmitted} />
-                        )}
-                    </div>
-                </div>
-            </div>
-        </AppLayout>
-    );
-}
-
-/* ══════════════════════════════════════════════════════════════
-   STEP COMPONENTS
-   ══════════════════════════════════════════════════════════════ */
-
-function StepAccount({ onSaved, readOnly, authUser }: any) {
-    const { data, setData, post, processing, errors } = useForm({
-        step: 1,
-        full_name: authUser?.name ?? '',
-    });
-
-    // 👇 If authUser changes (e.g. after refresh), keep the field in sync
-    useEffect(() => {
-        if (authUser?.name && !data.full_name) {
-            setData('full_name', authUser.name);
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [authUser]);
-
-    const submit = (e: React.FormEvent) => {
-        e.preventDefault();
-        post('/new-applications/step', {
-            onSuccess: () => { toastSaved(1); onSaved(); },
-            onError: (errs: Record<string, string>) => toastError(Object.values(errs)[0]),
-        });
-    };
-
-    return (
-        <form onSubmit={submit} className="space-y-5">
-            <InfoBanner>
-                Your name must match your ID. It will be visible to customers on your profile.
-            </InfoBanner>
-
-            <Field label="Full Name (as it will appear to customers)" required error={errors.full_name}>
-                <input
-                    type="text"
-                    value={data.full_name}
-                    onChange={(e) => setData('full_name', e.target.value)}
-                    className="input-base"
-                    placeholder="Abebe Kebede"
-                    disabled={readOnly}
-                />
-            </Field>
-
-            <StepActions onBack={null} processing={processing} readOnly={readOnly} nextLabel="Continue" />
-        </form>
-    );
-}
-
-function StepIdentity({ provider, locations, onSaved, onBack, readOnly }: any) {
-    const cityNames = Object.keys(locations);
-
-    const { data, setData, post, processing, errors } = useForm({
-        step: 2,
-        id_type: provider.id_type ?? '',
-        id_number: provider.id_number ?? '',
-        date_of_birth: provider.date_of_birth ?? '',
-        gender: provider.gender ?? '',
-        address_line: provider.address_line ?? '',
-        sub_city: provider.sub_city ?? '',
-        woreda: provider.woreda ?? '',
-        city: provider.city ?? cityNames[0] ?? 'Addis Ababa',
-    });
-
-    // 🗺️ When city changes, reset sub_city if it's not in the new list
-    const availableSubCities: string[] = locations[data.city] ?? [];
-    useEffect(() => {
-        if (data.sub_city && !availableSubCities.includes(data.sub_city)) {
-            setData('sub_city', '');
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [data.city]);
-
-    const submit = (e: React.FormEvent) => {
-        e.preventDefault();
-        post('/new-applications/step', {
-            onSuccess: () => { toastSaved(2); onSaved(); },
-            onError: (errs: Record<string, string>) => toastError(Object.values(errs)[0]),
-        });
-    };
-
-    return (
-        <form onSubmit={submit} className="space-y-5">
-            <InfoBanner>
-                We verify every provider. Your ID is only used for verification and never shown publicly.
-            </InfoBanner>
-
-            <Field label="ID Type" required error={errors.id_type}>
-                <select value={data.id_type} onChange={(e) => setData('id_type', e.target.value)} className="input-base" disabled={readOnly}>
-                    <option value="">Choose ID type…</option>
-                    <option value="kebele">Kebele ID (Fayda / Resident)</option>
-                    <option value="passport">Passport</option>
-                    <option value="drivers_license">Driver's License</option>
-                    <option value="residence_permit">Residence Permit</option>
-                </select>
-            </Field>
-
-            <Field label="ID Number" required error={errors.id_number}>
-                <input type="text" value={data.id_number} onChange={(e) => setData('id_number', e.target.value)} className="input-base" disabled={readOnly} />
-            </Field>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Date of Birth" required error={errors.date_of_birth}>
-                    <input type="date" value={data.date_of_birth} onChange={(e) => setData('date_of_birth', e.target.value)} className="input-base" disabled={readOnly} />
-                </Field>
-                <Field label="Gender" error={errors.gender}>
-                    <select value={data.gender} onChange={(e) => setData('gender', e.target.value)} className="input-base" disabled={readOnly}>
-                        <option value="">Prefer not to say</option>
-                        <option value="male">Male</option>
-                        <option value="female">Female</option>
-                    </select>
-                </Field>
-            </div>
-
-            <Field label="Street Address" required error={errors.address_line}>
-                <input type="text" value={data.address_line} onChange={(e) => setData('address_line', e.target.value)} className="input-base" disabled={readOnly} />
-            </Field>
-
-            <div className="grid gap-4 sm:grid-cols-3">
-                <Field label="City" required error={errors.city}>
-                    <select value={data.city} onChange={(e) => setData('city', e.target.value)} className="input-base" disabled={readOnly}>
-                        {cityNames.map((c) => <option key={c} value={c}>{c}</option>)}
-                    </select>
-                </Field>
-                <Field label="Sub-City" required error={errors.sub_city}>
-                    <select value={data.sub_city} onChange={(e) => setData('sub_city', e.target.value)} className="input-base" disabled={readOnly}>
-                        <option value="">Choose…</option>
-                        {availableSubCities.map((s) => <option key={s} value={s}>{s}</option>)}
-                    </select>
-                </Field>
-                <Field label="Woreda" required error={errors.woreda}>
-                    <input type="text" value={data.woreda} onChange={(e) => setData('woreda', e.target.value)} className="input-base" disabled={readOnly} />
-                </Field>
-            </div>
-
-            <DocumentUploader type="id_front" label="ID Front" documents={provider.documents} readOnly={readOnly} />
-            <DocumentUploader type="id_back" label="ID Back" documents={provider.documents} readOnly={readOnly} />
-            <DocumentUploader type="selfie_with_id" label="Selfie holding your ID" documents={provider.documents} readOnly={readOnly} />
-
-            <StepActions onBack={onBack} processing={processing} readOnly={readOnly} />
-        </form>
-    );
-}
-
-function StepService({ provider, categories, onSaved, onBack, readOnly }: any) {
-    const [selectedCategory, setSelectedCategory] = useState<number | null>(null);
-
-    const { data, setData, post, processing, errors } = useForm({
-        step: 3,
-        service_id: provider.service_id ?? '',
-        years_of_experience: provider.years_of_experience ?? '',
-        bio: provider.bio ?? '',
-        languages_spoken: provider.languages_spoken ?? [],
-        tools_available: provider.tools_available ?? false,
-        travel_ready: provider.travel_ready ?? false,
-    });
-
-    const filteredServices = useMemo(() => {
-        if (!selectedCategory) return [];
-        return categories.find((c: Category) => c.id === selectedCategory)?.services ?? [];
-    }, [selectedCategory, categories]);
-
-    const toggleLang = (lang: string) => {
-        const next = data.languages_spoken.includes(lang)
-            ? data.languages_spoken.filter((l: string) => l !== lang)
-            : [...data.languages_spoken, lang];
-        setData('languages_spoken', next);
-    };
-
-    const submit = (e: React.FormEvent) => {
-        e.preventDefault();
-        post('/new-applications/step', {
-            onSuccess: () => { toastSaved(3); onSaved(); },
-            onError: (errs: Record<string, string>) => toastError(Object.values(errs)[0]),
-        });
-    };
-
-    return (
-        <form onSubmit={submit} className="space-y-5">
-            <Field label="Service Category" required error={errors.service_id}>
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                    {categories.map((cat: Category) => {
-                        const selected = selectedCategory === cat.id;
-                        return (
-                            <button
-                                key={cat.id}
-                                type="button"
-                                onClick={() => { setSelectedCategory(cat.id); setData('service_id', ''); }}
-                                className={`rounded-xl border p-3 text-left transition ${selected ? 'border-primary bg-primary/10' : 'border-border hover:border-primary'}`}
-                                disabled={readOnly}
-                            >
-                                <div className={`text-sm font-semibold ${selected ? 'text-primary' : 'text-foreground'}`}>{cat.name}</div>
-                                <div className="mt-1 text-xs text-muted-foreground">{cat.services.length} services</div>
-                            </button>
-                        );
-                    })}
-                </div>
-            </Field>
-
-            {selectedCategory && (
-                <Field label="Choose the ONE service you provide" required error={errors.service_id}>
-                    <select value={data.service_id} onChange={(e) => setData('service_id', e.target.value)} className="input-base" disabled={readOnly}>
-                        <option value="">Choose service…</option>
-                        {filteredServices.map((s: Service) => (
-                            <option key={s.id} value={s.id}>{s.title}{s.price ? ` — ${s.price} ETB` : ''}</option>
-                        ))}
-                    </select>
-                </Field>
-            )}
-
-            <Field label="Years of Experience" required error={errors.years_of_experience}>
-                <select value={data.years_of_experience} onChange={(e) => setData('years_of_experience', e.target.value)} className="input-base" disabled={readOnly}>
-                    <option value="">Choose…</option>
-                    <option value="less1">Less than 1 year</option>
-                    <option value="1-2">1–2 years</option>
-                    <option value="3-5">3–5 years</option>
-                    <option value="5-10">5–10 years</option>
-                    <option value="10+">More than 10 years</option>
-                </select>
-            </Field>
-
-            <Field label="Short Bio" required error={errors.bio} hint="Minimum 30 characters. Customers see this on your profile.">
-                <textarea rows={5} value={data.bio} onChange={(e) => setData('bio', e.target.value)} className="input-base resize-y" placeholder="Tell customers about your skills, experience, and what makes your service stand out." disabled={readOnly} />
-            </Field>
-
-            <Field label="Languages You Speak" required error={errors.languages_spoken}>
-                <div className="flex flex-wrap gap-2">
-                    {['Amharic', 'English', 'Oromo', 'Tigrinya', 'Somali', 'Arabic', 'French'].map((lang) => {
-                        const selected = data.languages_spoken.includes(lang);
-                        return (
-                            <button key={lang} type="button" onClick={() => toggleLang(lang)} className={`rounded-lg border px-3 py-1.5 text-sm transition ${selected ? 'border-primary bg-primary/10 text-primary' : 'border-border'}`} disabled={readOnly}>
-                                {lang}
-                            </button>
-                        );
-                    })}
-                </div>
-            </Field>
-
-            <div className="space-y-3">
-                <ToggleRow label="I bring my own tools and equipment" checked={data.tools_available} onChange={(v: boolean) => setData('tools_available', v)} disabled={readOnly} />
-                <ToggleRow label="I can travel outside my sub-city" checked={data.travel_ready} onChange={(v: boolean) => setData('travel_ready', v)} disabled={readOnly} />
-            </div>
-
-            <StepActions onBack={onBack} processing={processing} readOnly={readOnly} />
-        </form>
-    );
-}
-
-function StepArea({ provider, onSaved, onBack, readOnly }: any) {
-    const { data, setData, post, processing, errors } = useForm({
-        step: 4,
-        service_radius_km: provider.service_radius_km ?? 10,
-        working_days: provider.working_days ?? [],
-        working_hours_start: provider.working_hours_start?.slice(0, 5) ?? '08:00',
-        working_hours_end: provider.working_hours_end?.slice(0, 5) ?? '18:00',
-        accepts_instant_bookings: provider.accepts_instant_bookings ?? true,
-        max_jobs_per_day: provider.max_jobs_per_day ?? 5,
-    });
-
-    const toggleDay = (day: string) => {
-        const next = data.working_days.includes(day)
-            ? data.working_days.filter((d: string) => d !== day)
-            : [...data.working_days, day];
-        setData('working_days', next);
-    };
-
-    const submit = (e: React.FormEvent) => {
-        e.preventDefault();
-        post('/new-applications/step', {
-            onSuccess: () => { toastSaved(4); onSaved(); },
-            onError: (errs: Record<string, string>) => toastError(Object.values(errs)[0]),
-        });
-    };
-
-    return (
-        <form onSubmit={submit} className="space-y-5">
-            <Field label="Service Radius (km)" required error={errors.service_radius_km} hint="How far are you willing to travel?">
-                <input type="number" min={1} max={100} value={data.service_radius_km} onChange={(e) => setData('service_radius_km', Number(e.target.value))} className="input-base" disabled={readOnly} />
-            </Field>
-
-            <Field label="Working Days" required error={errors.working_days}>
-                <div className="flex flex-wrap gap-2">
-                    {[['mon','Mon'],['tue','Tue'],['wed','Wed'],['thu','Thu'],['fri','Fri'],['sat','Sat'],['sun','Sun']].map(([value, label]) => {
-                        const selected = data.working_days.includes(value);
-                        return (
-                            <button key={value} type="button" onClick={() => toggleDay(value)} className={`h-16 w-16 rounded-xl border text-sm font-semibold transition ${selected ? 'border-primary bg-primary/10 text-primary' : 'border-border'}`} disabled={readOnly}>
-                                {label}
-                            </button>
-                        );
-                    })}
-                </div>
-            </Field>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Start Time" required error={errors.working_hours_start}>
-                    <input type="time" value={data.working_hours_start} onChange={(e) => setData('working_hours_start', e.target.value)} className="input-base" disabled={readOnly} />
-                </Field>
-                <Field label="End Time" required error={errors.working_hours_end}>
-                    <input type="time" value={data.working_hours_end} onChange={(e) => setData('working_hours_end', e.target.value)} className="input-base" disabled={readOnly} />
-                </Field>
-            </div>
-
-            <Field label="Maximum jobs per day" error={errors.max_jobs_per_day}>
-                <input type="number" min={1} max={20} value={data.max_jobs_per_day} onChange={(e) => setData('max_jobs_per_day', Number(e.target.value))} className="input-base" disabled={readOnly} />
-            </Field>
-
-            <ToggleRow label="Accept instant bookings (45-second dispatch)" checked={data.accepts_instant_bookings} onChange={(v: boolean) => setData('accepts_instant_bookings', v)} disabled={readOnly} />
-
-            <StepActions onBack={onBack} processing={processing} readOnly={readOnly} />
-        </form>
-    );
-}
-
-function StepPricing({ provider, onSaved, onBack, readOnly }: any) {
-    const { data, setData, post, processing, errors } = useForm({
-        step: 5,
-        pricing_model: provider.pricing_model ?? '',
-        hourly_rate: provider.hourly_rate ?? '',
-        minimum_job_price: provider.minimum_job_price ?? '',
-    });
-
-    const submit = (e: React.FormEvent) => {
-        e.preventDefault();
-        post('/new-applications/step', {
-            onSuccess: () => { toastSaved(5); onSaved(); },
-            onError: (errs: Record<string, string>) => toastError(Object.values(errs)[0]),
-        });
-    };
-
-    const models = [
-        { value: 'hourly', label: 'Hourly Rate', desc: 'Charge per hour of work.' },
-        { value: 'per-job', label: 'Per Job', desc: 'Fixed starting price per job.' },
-        { value: 'quote', label: 'Quote on Request', desc: 'Discuss price with each customer.' },
-    ];
-
-    return (
-        <form onSubmit={submit} className="space-y-5">
-            <Field label="Pricing Model" required error={errors.pricing_model}>
-                <div className="grid gap-3 sm:grid-cols-3">
-                    {models.map((m) => {
-                        const selected = data.pricing_model === m.value;
-                        return (
-                            <button key={m.value} type="button" onClick={() => setData('pricing_model', m.value)} className={`rounded-xl border p-4 text-left transition ${selected ? 'border-primary bg-primary/10' : 'border-border hover:border-primary'}`} disabled={readOnly}>
-                                <div className={`text-sm font-bold ${selected ? 'text-primary' : 'text-foreground'}`}>{m.label}</div>
-                                <div className="mt-1 text-xs text-muted-foreground">{m.desc}</div>
-                            </button>
-                        );
-                    })}
-                </div>
-            </Field>
-
-            {data.pricing_model === 'hourly' && (
-                <Field label="Hourly Rate (ETB)" required error={errors.hourly_rate}>
-                    <input type="number" min={50} max={5000} value={data.hourly_rate} onChange={(e) => setData('hourly_rate', Number(e.target.value))} className="input-base" disabled={readOnly} />
-                </Field>
-            )}
-
-            {data.pricing_model === 'per-job' && (
-                <Field label="Starting Price (ETB)" required error={errors.minimum_job_price}>
-                    <input type="number" min={100} value={data.minimum_job_price} onChange={(e) => setData('minimum_job_price', Number(e.target.value))} className="input-base" disabled={readOnly} />
-                </Field>
-            )}
-
-            <div className="rounded-xl border border-border bg-muted/40 p-4 text-xs text-muted-foreground">
-                TOLO Finds charges a 10% commission per completed booking. Final rates are always shown to customers before they confirm.
-            </div>
-
-            <StepActions onBack={onBack} processing={processing} readOnly={readOnly} />
-        </form>
-    );
-}
-
-function StepPayment({ provider, onSaved, onBack, readOnly }: any) {
-    const { data, setData, post, processing, errors } = useForm({
-        step: 6,
-        payment_method: provider.payment_method?.method ?? '',
-        payment_account_name: provider.payment_method?.account_name ?? '',
-        payment_account_number: provider.payment_method?.account_number ?? '',
-        bank_name: provider.payment_method?.bank_name ?? '',
-        tin_number: '',
-    });
-
-    const submit = (e: React.FormEvent) => {
-        e.preventDefault();
-        post('/new-applications/step', {
-            onSuccess: () => { toastSaved(6); onSaved(); },
-            onError: (errs: Record<string, string>) => toastError(Object.values(errs)[0]),
-        });
-    };
-
-    const methods = [
-        { value: 'telebirr', label: 'Telebirr' },
-        { value: 'cbebirr', label: 'CBE Birr' },
-        { value: 'mpesa', label: 'M-Pesa' },
-        { value: 'bank', label: 'Bank Account' },
-    ];
-
-    return (
-        <form onSubmit={submit} className="space-y-5">
-            <InfoBanner>
-                Earnings from completed bookings are released to this account. You can change it later from your dashboard.
-            </InfoBanner>
-
-            <Field label="Payment Method" required error={errors.payment_method}>
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                    {methods.map((m) => {
-                        const selected = data.payment_method === m.value;
-                        return (
-                            <button key={m.value} type="button" onClick={() => setData('payment_method', m.value)} className={`rounded-xl border p-4 text-center text-sm font-semibold transition ${selected ? 'border-primary bg-primary/10 text-primary' : 'border-border hover:border-primary'}`} disabled={readOnly}>
-                                {m.label}
-                            </button>
-                        );
-                    })}
-                </div>
-            </Field>
-
-            <Field label="Account Holder Name" required error={errors.payment_account_name}>
-                <input type="text" value={data.payment_account_name} onChange={(e) => setData('payment_account_name', e.target.value)} className="input-base" disabled={readOnly} />
-            </Field>
-
-            <Field label="Account Number / Phone" required error={errors.payment_account_number}>
-                <input type="text" value={data.payment_account_number} onChange={(e) => setData('payment_account_number', e.target.value)} className="input-base" disabled={readOnly} />
-            </Field>
-
-            {data.payment_method === 'bank' && (
-                <Field label="Bank Name" required error={errors.bank_name}>
-                    <input type="text" value={data.bank_name} onChange={(e) => setData('bank_name', e.target.value)} className="input-base" placeholder="e.g. Commercial Bank of Ethiopia" disabled={readOnly} />
-                </Field>
-            )}
-
-            <Field label="TIN Number (optional)" error={errors.tin_number}>
-                <input type="text" value={data.tin_number} onChange={(e) => setData('tin_number', e.target.value)} className="input-base" disabled={readOnly} />
-            </Field>
-
-            <StepActions onBack={onBack} processing={processing} readOnly={readOnly} />
-        </form>
-    );
-}
-
-function StepReview({ provider, onBack, isSubmitted }: any) {
-    const [submitting, setSubmitting] = useState(false);
-
-    const confirmAndSubmit = async () => {
-        const result = await Swal.fire({
-            title: 'Before you submit',
-            html: `
-                <div style="text-align:left; font-size:13px; line-height:1.5;">
-                    <p style="margin-bottom:12px; color:#4b5563;">
-                        Please review and accept the following terms to continue:
-                    </p>
-                    <label style="display:flex; align-items:flex-start; gap:10px; margin-bottom:10px; cursor:pointer;">
-                        <input type="checkbox" id="accept_terms" style="margin-top:3px; width:16px; height:16px;">
-                        <span>I accept the <b>Terms of Service</b>.</span>
-                    </label>
-                    <label style="display:flex; align-items:flex-start; gap:10px; margin-bottom:10px; cursor:pointer;">
-                        <input type="checkbox" id="accept_privacy" style="margin-top:3px; width:16px; height:16px;">
-                        <span>I accept the <b>Privacy Policy</b>.</span>
-                    </label>
-                    <label style="display:flex; align-items:flex-start; gap:10px; margin-bottom:10px; cursor:pointer;">
-                        <input type="checkbox" id="accept_guidelines" style="margin-top:3px; width:16px; height:16px;">
-                        <span>I accept the <b>Provider Guidelines</b>.</span>
-                    </label>
-                    <label style="display:flex; align-items:flex-start; gap:10px; margin-bottom:10px; cursor:pointer;">
-                        <input type="checkbox" id="accept_commission" style="margin-top:3px; width:16px; height:16px;">
-                        <span>I accept the <b>10% commission</b> on completed bookings.</span>
-                    </label>
-                    <label style="display:flex; align-items:flex-start; gap:10px; margin-bottom:10px; cursor:pointer;">
-                        <input type="checkbox" id="accept_wallet_threshold" style="margin-top:3px; width:16px; height:16px;">
-                        <span>I accept the <b>Wallet Threshold</b> policy.</span>
-                    </label>
-                    <label style="display:flex; align-items:flex-start; gap:10px; margin-bottom:10px; cursor:pointer;">
-                        <input type="checkbox" id="background_check_consent" style="margin-top:3px; width:16px; height:16px;">
-                        <span>I consent to a <b>background check</b>.</span>
-                    </label>
-                </div>
-            `,
-            icon: 'question',
-            showCancelButton: true,
-            confirmButtonText: 'Submit application',
-            cancelButtonText: 'Cancel',
-            confirmButtonColor: '#16a34a',
-            cancelButtonColor: '#6b7280',
-            reverseButtons: true,
-            preConfirm: () => {
-                const ids = ['accept_terms','accept_privacy','accept_guidelines','accept_commission','accept_wallet_threshold','background_check_consent'];
-                for (const id of ids) {
-                    const el = document.getElementById(id) as HTMLInputElement | null;
-                    if (!el?.checked) {
-                        Swal.showValidationMessage('You must accept all terms before submitting.');
-                        return false;
+        <span className="inline-flex items-center gap-0.5">
+            {[1, 2, 3, 4, 5].map((i) => (
+                <Star
+                    key={i}
+                    size={size}
+                    className={
+                        i <= rounded
+                            ? 'fill-amber-400 text-amber-400'
+                            : 'text-slate-300 dark:text-slate-600'
                     }
-                }
-                return true;
-            },
-        });
-
-        if (!result.isConfirmed) return;
-
-        setSubmitting(true);
-
-        router.post(
-            '/new-applications/step',
-            {
-                step: 7,
-                accept_terms: true,
-                accept_privacy: true,
-                accept_guidelines: true,
-                accept_commission: true,
-                accept_wallet_threshold: true,
-                background_check_consent: true,
-            },
-            {
-                preserveScroll: true,
-                onSuccess: () => {
-                    router.post(
-                        '/new-applications/submit',
-                        {},
-                        {
-                            onSuccess: () => {
-                                Swal.fire({
-                                    icon: 'success',
-                                    title: 'Application submitted!',
-                                    text: "We'll review it within 24–48 hours and notify you by email.",
-                                    confirmButtonText: 'Got it',
-                                    confirmButtonColor: '#16a34a',
-                                });
-                            },
-                            onError: (errs: Record<string, string>) => {
-                                const first = Object.values(errs)[0];
-                                Swal.fire({
-                                    icon: 'error',
-                                    title: 'Submission failed',
-                                    text: first ?? 'Please complete all required sections before submitting.',
-                                });
-                                setSubmitting(false);
-                            },
-                        },
-                    );
-                },
-                onError: (errs: Record<string, string>) => {
-                    const first = Object.values(errs)[0];
-                    Swal.fire({
-                        icon: 'error',
-                        title: 'Could not save consents',
-                        text: first ?? 'Please try again.',
-                    });
-                    setSubmitting(false);
-                },
-            },
-        );
-    };
-
-    return (
-        <div className="space-y-5">
-            <InfoBanner>
-                Review your information. Click <strong>Back</strong> to fix anything. Once submitted, you cannot edit until review is complete.
-            </InfoBanner>
-
-            <div className="divide-y divide-border overflow-hidden rounded-xl border border-border">
-                <ReviewSection title="Identity">
-                    <Row label="ID Type" value={provider.id_type} />
-                    <Row label="ID Number" value={provider.id_number} />
-                    <Row label="Date of Birth" value={provider.date_of_birth} />
-                    <Row label="Address" value={`${provider.address_line}, ${provider.sub_city}, ${provider.woreda}`} />
-                    <Row label="City" value={provider.city} />
-                    <Row label="Documents" value={`${provider.documents.length} uploaded`} />
-                </ReviewSection>
-
-                <ReviewSection title="Service">
-                    <Row label="Service ID" value={provider.service_id} />
-                    <Row label="Experience" value={provider.years_of_experience} />
-                    <Row label="Languages" value={provider.languages_spoken?.join(', ')} />
-                </ReviewSection>
-
-                <ReviewSection title="Area & Hours">
-                    <Row label="Radius" value={`${provider.service_radius_km} km`} />
-                    <Row label="Days" value={provider.working_days?.join(', ')} />
-                    <Row label="Hours" value={`${provider.working_hours_start} – ${provider.working_hours_end}`} />
-                </ReviewSection>
-
-                <ReviewSection title="Pricing">
-                    <Row label="Model" value={provider.pricing_model} />
-                    {provider.hourly_rate && <Row label="Hourly Rate" value={`${provider.hourly_rate} ETB`} />}
-                    {provider.minimum_job_price && <Row label="Starting Price" value={`${provider.minimum_job_price} ETB`} />}
-                </ReviewSection>
-
-                <ReviewSection title="Payment">
-                    <Row label="Method" value={provider.payment_method?.method} />
-                    <Row label="Account Name" value={provider.payment_method?.account_name} />
-                    <Row label="Account Number" value={provider.payment_method?.account_number} />
-                </ReviewSection>
-            </div>
-
-            <div className="flex items-center justify-between gap-3 border-t border-border pt-4">
-                <button
-                    type="button"
-                    onClick={onBack}
-                    className="inline-flex items-center gap-2 rounded-xl border border-border px-5 py-3 text-sm font-semibold transition hover:bg-accent"
-                >
-                    <ChevronLeft className="h-4 w-4" /> Back
-                </button>
-
-                {!isSubmitted && (
-                    <button
-                        type="button"
-                        onClick={confirmAndSubmit}
-                        disabled={submitting}
-                        className="inline-flex items-center gap-2 rounded-xl bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground transition hover:bg-primary/90 disabled:opacity-60"
-                    >
-                        {submitting ? 'Submitting…' : 'Submit Application'}{' '}
-                        <ChevronRight className="h-4 w-4" />
-                    </button>
-                )}
-            </div>
-        </div>
+                />
+            ))}
+        </span>
     );
 }
 
-/* ══════════════════════════════════════════════════════════════
-   SHARED UI COMPONENTS
-   ══════════════════════════════════════════════════════════════ */
+/* ════════════════════════════════════════════════
+ |  Stat card
+ * ════════════════════════════════════════════════ */
 
-function Field({ label, required, error, hint, children }: any) {
+function StatCard({
+    label, value, sub, icon: Icon,
+    tone = 'bg-muted text-muted-foreground', accent = '',
+}: {
+    label: string; value: string | number; sub?: string;
+    icon: React.ElementType; tone?: string; accent?: string;
+}) {
     return (
-        <label className="block">
-            <span className="text-sm font-medium text-foreground">
-                {label}
-                {required && <span className="ml-0.5 text-red-500">*</span>}
-            </span>
-            {hint && <span className="mt-0.5 block text-xs text-muted-foreground">{hint}</span>}
-            <div className="mt-1.5">{children}</div>
-            {error && <span className="mt-1 block text-xs text-red-600">{error}</span>}
-        </label>
+        <Card className="transition-shadow hover:shadow-md">
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
+                <CardTitle className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    {label}
+                </CardTitle>
+                <span className={`flex h-8 w-8 items-center justify-center rounded-lg ${tone}`}>
+                    <Icon size={14} />
+                </span>
+            </CardHeader>
+            <CardContent>
+                <div className={`text-3xl font-bold tracking-tight tabular-nums ${accent}`}>
+                    {value}
+                </div>
+                {sub && <p className="mt-1.5 text-xs text-muted-foreground">{sub}</p>}
+            </CardContent>
+        </Card>
     );
 }
 
-function InfoBanner({ children }: any) {
-    return (
-        <div className="flex items-start gap-3 rounded-xl border border-primary/30 bg-primary/5 p-4">
-            <Info className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
-            <p className="text-sm leading-relaxed text-foreground">{children}</p>
-        </div>
-    );
-}
+/* ════════════════════════════════════════════════
+ |  Toggle switch
+ * ════════════════════════════════════════════════ */
 
-function ToggleRow({ label, checked, onChange, disabled }: any) {
+function Toggle({
+    checked, onChange, disabled, labelOn, labelOff, icon: Icon, tone = 'emerald',
+}: {
+    checked: boolean;
+    onChange: () => void;
+    disabled?: boolean;
+    labelOn: string;
+    labelOff: string;
+    icon: React.ElementType;
+    tone?: 'emerald' | 'amber' | 'blue';
+}) {
+    const bgColor = tone === 'emerald' ? '#059669' : tone === 'amber' ? '#d97706' : '#2563eb';
+
     return (
-        <div className="flex items-center justify-between gap-4 border-t border-border py-3">
-            <span className="text-sm text-foreground">{label}</span>
-            <button
-                type="button"
-                role="switch"
-                aria-checked={checked}
-                onClick={() => !disabled && onChange(!checked)}
-                disabled={disabled}
-                className={`relative h-6 w-11 shrink-0 rounded-full transition ${checked ? 'bg-primary' : 'bg-border'} ${disabled ? 'opacity-60' : ''}`}
+        <button
+            type="button"
+            onClick={onChange}
+            disabled={disabled}
+            className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+                checked
+                    ? 'border-transparent text-white'
+                    : 'border-border bg-background text-muted-foreground hover:bg-muted'
+            }`}
+            style={checked ? { backgroundColor: bgColor } : {}}
+        >
+            <Icon size={12} />
+            {checked ? labelOn : labelOff}
+            <span
+                className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+                    checked ? 'bg-white/30' : 'bg-slate-300 dark:bg-slate-600'
+                }`}
             >
-                <span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${checked ? 'translate-x-5' : ''}`} />
-            </button>
-        </div>
+                <span
+                    className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
+                        checked ? 'translate-x-3.5' : 'translate-x-0.5'
+                    }`}
+                />
+            </span>
+        </button>
     );
 }
 
-function StepActions({ onBack, processing, readOnly, nextLabel = 'Continue' }: any) {
-    return (
-        <div className="mt-8 flex items-center justify-between gap-3 border-t border-border pt-6">
-            {onBack ? (
-                <button type="button" onClick={onBack} className="inline-flex items-center gap-2 rounded-xl border border-border px-5 py-3 text-sm font-semibold transition hover:bg-accent">
-                    <ChevronLeft className="h-4 w-4" /> Back
-                </button>
-            ) : (
-                <span />
-            )}
+/* ════════════════════════════════════════════════
+ |  Document viewer modal — no download
+ * ════════════════════════════════════════════════ */
 
-            {!readOnly && (
-                <button type="submit" disabled={processing} className="inline-flex items-center gap-2 rounded-xl bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground transition hover:bg-primary/90 disabled:opacity-60">
-                    {processing ? 'Saving…' : nextLabel} <ChevronRight className="h-4 w-4" />
-                </button>
-            )}
-        </div>
-    );
-}
+function DocViewerModal({ doc, onClose }: { doc: Doc | null; onClose: () => void }) {
+    const [zoom, setZoom] = useState(false);
 
-function ReviewSection({ title, children }: any) {
-    return (
-        <div className="p-5">
-            <div className="mb-2 text-xs font-bold uppercase tracking-wider text-muted-foreground">{title}</div>
-            <div className="space-y-1">{children}</div>
-        </div>
-    );
-}
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+        if (doc) window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [doc, onClose]);
 
-function Row({ label, value }: { label: string; value: string | number | null | undefined }) {
-    return (
-        <div className="flex items-start justify-between gap-4 py-2 text-sm">
-            <span className="shrink-0 text-muted-foreground">{label}</span>
-            <span className="break-words text-right text-foreground">{value ?? '—'}</span>
-        </div>
-    );
-}
+    // Reset zoom when a new doc opens
+    useEffect(() => { setZoom(false); }, [doc?.id]);
 
-function DocumentUploader({ type, label, documents, readOnly }: any) {
-    const existing = documents.find((d: Document) => d.type === type);
-    const inputId = `doc-${type}`;
-
-    const onFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-
-        const formData = new FormData();
-        formData.append('type', type);
-        formData.append('file', file);
-
-        router.post('/new-applications/documents', formData, {
-            forceFormData: true,
-            onSuccess: () => {
-                Swal.fire({
-                    toast: true,
-                    position: 'top-end',
-                    icon: 'success',
-                    title: 'Document uploaded',
-                    showConfirmButton: false,
-                    timer: 1800,
-                    timerProgressBar: true,
-                });
-            },
-            onError: (errs: Record<string, string>) => {
-                const first = Object.values(errs)[0];
-                Swal.fire({
-                    toast: true,
-                    position: 'top-end',
-                    icon: 'error',
-                    title: 'Upload failed',
-                    text: first ?? 'Please check the file and try again.',
-                    showConfirmButton: false,
-                    timer: 3500,
-                });
-            },
-        });
-
-        e.target.value = '';
-    };
-
-    const onDelete = async () => {
-        if (!existing) return;
-
-        const result = await Swal.fire({
-            title: 'Delete this document?',
-            text: "You'll need to upload it again to keep your application complete.",
-            icon: 'warning',
-            showCancelButton: true,
-            confirmButtonText: 'Yes, delete it',
-            cancelButtonText: 'Cancel',
-            confirmButtonColor: '#dc2626',
-            cancelButtonColor: '#6b7280',
-            reverseButtons: true,
-            focusCancel: true,
-        });
-
-        if (!result.isConfirmed) return;
-
-        router.delete(`/new-applications/documents/${existing.id}`, {
-            onSuccess: () => {
-                Swal.fire({
-                    toast: true,
-                    position: 'top-end',
-                    icon: 'success',
-                    title: 'Document removed',
-                    showConfirmButton: false,
-                    timer: 1800,
-                    timerProgressBar: true,
-                });
-            },
-        });
-    };
+    if (!doc) return null;
 
     return (
-        <div>
-            <div className="mb-1.5 text-sm font-medium text-foreground">{label}</div>
-            {existing ? (
-                <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-muted/30 p-3">
-                    <div className="flex min-w-0 items-center gap-3">
-                        <Check className="h-5 w-5 shrink-0 text-primary" />
-                        <div className="min-w-0">
-                            <div className="truncate text-sm">{existing.original_name}</div>
-                            <div className="text-xs text-muted-foreground">
-                                {existing.status === 'pending' && 'Pending review'}
-                                {existing.status === 'approved' && 'Approved'}
-                                {existing.status === 'rejected' && 'Rejected'}
-                            </div>
+        <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+            onClick={onClose}
+        >
+            <div
+                className="relative flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white dark:bg-slate-900"
+                onClick={(e) => e.stopPropagation()}
+            >
+                {/* Header */}
+                <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+                    <div className="min-w-0">
+                        <div className="truncate text-sm font-semibold">{doc.type_label}</div>
+                        <div className="truncate text-[11px] text-slate-500">
+                            {doc.original_name ?? 'document'} · {doc.size_human}
                         </div>
                     </div>
-                    {!readOnly && (
-                        <button type="button" onClick={onDelete} className="rounded-lg p-2 text-muted-foreground transition hover:bg-background hover:text-red-600">
-                            <Trash2 className="h-4 w-4" />
+                    <div className="flex items-center gap-2">
+                        {doc.is_image && (
+                            <button
+                                type="button"
+                                onClick={() => setZoom((z) => !z)}
+                                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700"
+                            >
+                                {zoom ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+                                {zoom ? 'Fit' : 'Zoom'}
+                            </button>
+                        )}
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-700"
+                        >
+                            <X size={14} />
                         </button>
+                    </div>
+                </div>
+
+                {/* Body */}
+                <div className="flex-1 overflow-auto bg-slate-100 dark:bg-slate-950">
+                    {doc.is_image ? (
+                        <img
+                            src={doc.preview_url}
+                            alt={doc.type_label}
+                            className={`mx-auto block ${zoom ? 'max-w-none' : 'max-h-[75vh] max-w-full object-contain'}`}
+                        />
+                    ) : doc.is_pdf ? (
+                        <iframe
+                            src={doc.preview_url}
+                            className="h-[75vh] w-full"
+                            title={doc.type_label}
+                        />
+                    ) : (
+                        <div className="flex h-[50vh] flex-col items-center justify-center gap-3 text-slate-500">
+                            <FileText size={48} />
+                            <p className="text-sm">Preview not available for this file type.</p>
+                        </div>
                     )}
                 </div>
-            ) : (
-                <label htmlFor={inputId} className={`block rounded-xl border-2 border-dashed border-border p-6 text-center ${readOnly ? 'opacity-60' : 'cursor-pointer hover:border-primary'}`}>
-                    <Upload className="mx-auto mb-2 h-8 w-8 text-primary" />
-                    <div className="text-sm text-foreground">Click to upload</div>
-                    <div className="mt-1 text-xs text-muted-foreground">JPG, PNG, WEBP, or PDF · Max 5MB</div>
-                    <input id={inputId} type="file" accept="image/*,application/pdf" className="hidden" onChange={onFile} disabled={readOnly} />
-                </label>
-            )}
+            </div>
         </div>
     );
 }
 
-/* ─── Helpers ─── */
+/* ════════════════════════════════════════════════
+ |  Main
+ * ════════════════════════════════════════════════ */
 
-function stepDescription(step: number): string {
+export default function ProviderManagementIndex({ providers, filters, types, kpi }: Props) {
+    const { flash } = usePage<{ flash?: { success?: string; error?: string } }>().props;
+
+    const [search, setSearch] = useState(filters.search ?? '');
+    const [status, setStatus] = useState(filters.status ?? 'pending');
+    const [type, setType] = useState(filters.type ?? 'all');
+    const [busy, setBusy] = useState<number | null>(null);
+    const [busyUser, setBusyUser] = useState<number | null>(null);
+    const [loading, setLoading] = useState(false);
+    const [expanded, setExpanded] = useState<number | null>(null);
+    const [viewerDoc, setViewerDoc] = useState<Doc | null>(null);
+
+    useEffect(() => { handleFlash(flash); }, [flash]);
+    useEffect(() => { setSearch(filters.search ?? ''); }, [filters.search]);
+    useEffect(() => { setStatus(filters.status ?? 'pending'); }, [filters.status]);
+    useEffect(() => { setType(filters.type ?? 'all'); }, [filters.type]);
+
+    const navigate = (params: Record<string, string | undefined>) => {
+        router.get('/provider-management',
+            { search: search || undefined, status, type, ...params },
+            { preserveState: true, preserveScroll: true, replace: true });
+    };
+
+    const applySearch = (e: React.FormEvent) => {
+        e.preventDefault();
+        setLoading(true);
+        navigate({ search: search || undefined });
+        setTimeout(() => setLoading(false), 400);
+    };
+
+    const handleRefresh = () => {
+        setLoading(true);
+        setSearch('');
+        router.reload({ onFinish: () => setLoading(false) });
+    };
+
+    const approveDoc = (doc: Doc, user: UserRow) => {
+        confirmAction({
+            title: 'Approve this document?',
+            message: `${user.user_name ?? 'This provider'}'s ${doc.type_label} will be approved.`,
+            confirmText: 'Yes, approve',
+        }).then((res) => {
+            if (!res.isConfirmed) return;
+            setBusy(doc.id);
+            router.put(`/provider-management/documents/${doc.id}/approve`, {}, {
+                preserveScroll: true,
+                onFinish: () => setBusy(null),
+            });
+        });
+    };
+
+    const rejectDoc = (doc: Doc, user: UserRow) => {
+        promptReason().then(({ confirmed, reason }) => {
+            if (!confirmed) return;
+            if (reason.trim().length < 5) {
+                toastError('Please provide a reason (min 5 characters).');
+                return;
+            }
+            setBusy(doc.id);
+            router.put(`/provider-management/documents/${doc.id}/reject`, { reason }, {
+                preserveScroll: true,
+                onFinish: () => setBusy(null),
+            });
+        });
+    };
+
+    const toggleFeatured = (u: UserRow) => {
+        setBusyUser(u.id);
+        router.put(`/provider-management/users/${u.id}/toggle-featured`, {}, {
+            preserveScroll: true,
+            onFinish: () => setBusyUser(null),
+        });
+    };
+
+    const toggleVerified = (u: UserRow) => {
+        setBusyUser(u.id);
+        router.put(`/provider-management/users/${u.id}/toggle-verified`, {}, {
+            preserveScroll: true,
+            onFinish: () => setBusyUser(null),
+        });
+    };
+
     return (
-        {
-            1: 'Confirm your display name.',
-            2: 'Verify your identity for customer trust.',
-            3: 'Choose the ONE service you provide.',
-            4: 'Tell us where and when you work.',
-            5: 'Set your pricing.',
-            6: 'Where should we send your earnings?',
-            7: 'Final review before submitting.',
-        }[step] ?? ''
+        <AppLayout>
+            <Head title="Provider Management" />
+
+            <div className="w-full space-y-6 px-4 py-6 sm:px-6 lg:px-8">
+                {/* Header */}
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                    <div>
+                        <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
+                            <UserIcon className="text-emerald-600" />
+                            Provider Management
+                        </h1>
+                        <p className="mt-1 text-sm text-muted-foreground">
+                            Review documents, manage featured/verified status, and view wallets
+                        </p>
+                    </div>
+
+                    <button
+                        type="button"
+                        onClick={handleRefresh}
+                        className="inline-flex h-10 items-center gap-2 self-start rounded-lg border border-border bg-background px-4 text-sm font-medium transition-colors hover:bg-muted"
+                    >
+                        <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+                        Refresh
+                    </button>
+                </div>
+
+                {/* KPI */}
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                    <StatCard label="Total"    value={kpi.total}    sub="All documents"       icon={FileText}
+                        tone="bg-slate-100 text-slate-600 dark:bg-slate-950/40" />
+                    <StatCard label="Pending"  value={kpi.pending}  sub="Awaiting review"     icon={Clock}
+                        tone="bg-amber-100 text-amber-600 dark:bg-amber-950/40" accent="text-amber-600" />
+                    <StatCard label="Approved" value={kpi.approved} sub="Verified documents"  icon={CheckCircle2}
+                        tone="bg-emerald-100 text-emerald-600 dark:bg-emerald-950/40" accent="text-emerald-600" />
+                    <StatCard label="Rejected" value={kpi.rejected} sub="Not accepted"        icon={XCircle}
+                        tone="bg-rose-100 text-rose-600 dark:bg-rose-950/40" accent="text-rose-600" />
+                </div>
+
+                {/* Filter bar */}
+                <div className="space-y-3 rounded-xl border bg-card p-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <form onSubmit={applySearch} className="relative flex-1 min-w-[220px]">
+                            <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                            <input
+                                type="text"
+                                value={search}
+                                onChange={(e) => setSearch(e.target.value)}
+                                placeholder="Search by name, email, phone, ID number…"
+                                className="h-10 w-full rounded-lg border border-border bg-background pl-9 pr-3 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+                            />
+                        </form>
+
+                        <div className="inline-flex rounded-lg border bg-background p-0.5">
+                            {(['pending', 'approved', 'rejected', 'all'] as const).map((s) => (
+                                <button
+                                    key={s}
+                                    type="button"
+                                    onClick={() => { setStatus(s); navigate({ status: s }); }}
+                                    className={`inline-flex h-8 items-center rounded-md px-3 text-xs font-medium capitalize transition-colors ${
+                                        status === s
+                                            ? 'bg-emerald-600 text-white'
+                                            : 'text-muted-foreground hover:text-foreground'
+                                    }`}
+                                >
+                                    {s}
+                                </button>
+                            ))}
+                        </div>
+
+                        <select
+                            value={type}
+                            onChange={(e) => { setType(e.target.value); navigate({ type: e.target.value }); }}
+                            className="h-10 rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+                        >
+                            <option value="all">All types</option>
+                            {Object.entries(types).map(([k, v]) => (
+                                <option key={k} value={k}>{v}</option>
+                            ))}
+                        </select>
+                    </div>
+                </div>
+
+                {/* Table */}
+                <Card>
+                    <CardHeader>
+                        <CardTitle className="text-sm">
+                            {status.charAt(0).toUpperCase() + status.slice(1)} Providers
+                            <span className="ml-2 text-xs font-normal text-muted-foreground">
+                                {providers.total} total
+                            </span>
+                        </CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                        <div className="w-full overflow-x-auto">
+                            <table className="w-full min-w-[1100px] text-sm">
+                                <thead className="sticky top-0 z-10 bg-card">
+                                    <tr className="border-b text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+                                        <th className="w-10 px-2 py-3"></th>
+                                        <th className="px-4 py-3 font-semibold">Provider</th>
+                                        <th className="px-4 py-3 font-semibold">Fayda / ID</th>
+                                        <th className="hidden px-4 py-3 font-semibold lg:table-cell">Rating</th>
+                                        <th className="hidden px-4 py-3 font-semibold xl:table-cell">Wallet</th>
+                                        <th className="px-4 py-3 font-semibold">Docs</th>
+                                        <th className="px-4 py-3 font-semibold">Status</th>
+                                        <th className="px-4 py-3 font-semibold">Flags</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {providers.data.map((u) => {
+                                        const isOpen = expanded === u.id;
+                                        const name = u.user_name ?? 'Unknown';
+                                        const initial = name.charAt(0).toUpperCase() || '?';
+                                        return (
+                                            <React.Fragment key={u.id}>
+                                                <tr className="border-b hover:bg-muted/40">
+                                                    <td className="px-2 py-3">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setExpanded(isOpen ? null : u.id)}
+                                                            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:bg-muted"
+                                                            aria-label={isOpen ? 'Collapse' : 'Expand'}
+                                                        >
+                                                            {isOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                                                        </button>
+                                                    </td>
+
+                                                    <td className="px-4 py-3">
+                                                        <div className="flex items-center gap-3">
+                                                            <div className="relative">
+                                                                <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-emerald-100 to-emerald-200 text-xs font-bold text-emerald-700 dark:from-emerald-950/60 dark:to-emerald-900/40 dark:text-emerald-400">
+                                                                    {u.user_avatar_emoji ?? initial}
+                                                                </div>
+                                                                {u.is_verified_badge && (
+                                                                    <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-emerald-600 text-white shadow ring-2 ring-white dark:ring-slate-900">
+                                                                        <ShieldCheck size={9} />
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            <div className="min-w-0">
+                                                                <div className="flex items-center gap-1.5">
+                                                                    <span className="truncate font-medium">{name}</span>
+                                                                    {u.is_featured && (
+                                                                        <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-700 dark:bg-amber-950/40 dark:text-amber-400">
+                                                                            <Sparkles size={8} /> Featured
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                                {u.user_email && (
+                                                                    <div className="flex items-center gap-1 truncate text-[11px] text-muted-foreground">
+                                                                        <Mail size={10} />
+                                                                        {u.user_email}
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                    </td>
+
+                                                    <td className="px-4 py-3 font-mono text-xs">
+                                                        {u.id_number ?? '—'}
+                                                    </td>
+
+                                                    <td className="hidden px-4 py-3 lg:table-cell">
+                                                        <div className="flex items-center gap-2">
+                                                            <RatingStars value={u.rating} size={11} />
+                                                            <span className="text-xs font-semibold tabular-nums">
+                                                                {u.rating.toFixed(1)}
+                                                            </span>
+                                                            <span className="text-[10px] text-muted-foreground">
+                                                                ({u.jobs_completed})
+                                                            </span>
+                                                        </div>
+                                                    </td>
+
+                                                    <td className="hidden px-4 py-3 xl:table-cell">
+                                                        <div className="flex flex-col gap-0.5 text-[11px]">
+                                                            <div className="flex items-center gap-1.5">
+                                                                <Wallet size={10} className="text-emerald-600" />
+                                                                <span className="font-semibold tabular-nums">
+                                                                    {fmtETB(u.wallet.balance_etb)} ETB
+                                                                </span>
+                                                            </div>
+                                                            {u.wallet.pending_withdrawal_etb > 0 && (
+                                                                <div className="flex items-center gap-1.5 text-amber-600">
+                                                                    <TrendingUp size={10} />
+                                                                    <span className="tabular-nums">
+                                                                        {fmtETB(u.wallet.pending_withdrawal_etb)} pending
+                                                                    </span>
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    </td>
+
+                                                    <td className="px-4 py-3">
+                                                        <div className="flex items-center gap-1.5">
+                                                            <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">
+                                                                <FileText size={10} />
+                                                                {u.docs_total}
+                                                            </span>
+                                                            {u.docs_pending > 0 && (
+                                                                <span className="inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:bg-amber-950/40 dark:text-amber-400">
+                                                                    {u.docs_pending} pending
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    </td>
+
+                                                    <td className="px-4 py-3">
+                                                        <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${statusTone(u.status)}`}>
+                                                            {statusIcon(u.status)}
+                                                            {u.status}
+                                                        </span>
+                                                    </td>
+
+                                                    <td className="px-4 py-3">
+                                                        <div className="flex flex-col gap-1.5">
+                                                            <Toggle
+                                                                checked={u.is_featured}
+                                                                onChange={() => toggleFeatured(u)}
+                                                                disabled={busyUser === u.id}
+                                                                labelOn="Featured"
+                                                                labelOff="Feature"
+                                                                icon={Sparkles}
+                                                                tone="amber"
+                                                            />
+                                                            <Toggle
+                                                                checked={u.is_verified_badge}
+                                                                onChange={() => toggleVerified(u)}
+                                                                disabled={busyUser === u.id}
+                                                                labelOn="Verified"
+                                                                labelOff="Verify"
+                                                                icon={ShieldCheck}
+                                                                tone="emerald"
+                                                            />
+                                                        </div>
+                                                    </td>
+                                                </tr>
+
+                                                {isOpen && (
+                                                    <tr className="border-b bg-muted/20">
+                                                        <td colSpan={8} className="px-6 py-4">
+                                                            {/* Wallet panel */}
+                                                            <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                                                                <div className="rounded-lg border bg-card p-3">
+                                                                    <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                                                                        <Wallet size={11} /> Balance
+                                                                    </div>
+                                                                    <div className="mt-1 text-xl font-bold tabular-nums text-emerald-600">
+                                                                        {fmtETB(u.wallet.balance_etb)} <span className="text-xs font-normal">ETB</span>
+                                                                    </div>
+                                                                </div>
+                                                                <div className="rounded-lg border bg-card p-3">
+                                                                    <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                                                                        <TrendingUp size={11} /> Pending Withdrawal
+                                                                    </div>
+                                                                    <div className="mt-1 text-xl font-bold tabular-nums text-amber-600">
+                                                                        {fmtETB(u.wallet.pending_withdrawal_etb)} <span className="text-xs font-normal">ETB</span>
+                                                                    </div>
+                                                                </div>
+                                                                <div className="rounded-lg border bg-card p-3">
+                                                                    <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                                                                        <TrendingUp size={11} /> Total Earned
+                                                                    </div>
+                                                                    <div className="mt-1 text-xl font-bold tabular-nums">
+                                                                        {fmtETB(u.wallet.total_earned_etb)} <span className="text-xs font-normal">ETB</span>
+                                                                    </div>
+                                                                </div>
+                                                                <div className="rounded-lg border bg-card p-3">
+                                                                    <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                                                                        <Briefcase size={11} /> Jobs Completed
+                                                                    </div>
+                                                                    <div className="mt-1 text-xl font-bold tabular-nums">
+                                                                        {u.jobs_completed}
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+
+                                                            {/* Documents header */}
+                                                            <div className="mb-3 flex items-center justify-between">
+                                                                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                                                                    <FileText size={12} />
+                                                                    Documents ({u.documents.length})
+                                                                </div>
+                                                                {u.city && (
+                                                                    <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                                                                        <MapPin size={10} />
+                                                                        {[u.sub_city, u.city].filter(Boolean).join(', ')}
+                                                                    </div>
+                                                                )}
+                                                            </div>
+
+                                                            {/* Documents grid */}
+                                                            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                                                                {u.documents.map((d) => (
+                                                                    <div
+                                                                        key={d.id}
+                                                                        className="group flex flex-col overflow-hidden rounded-lg border bg-card shadow-sm"
+                                                                    >
+                                                                        {/* Thumbnail */}
+                                                                        <div className="relative h-44 w-full overflow-hidden bg-slate-100 dark:bg-slate-900">
+                                                                            {d.is_image ? (
+                                                                                <img
+                                                                                    src={d.preview_url}
+                                                                                    alt={d.type_label}
+                                                                                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                                                                                    loading="lazy"
+                                                                                />
+                                                                            ) : d.is_pdf ? (
+                                                                                <div className="flex h-full w-full flex-col items-center justify-center text-rose-500">
+                                                                                    <FileText size={44} />
+                                                                                    <span className="mt-1 text-[10px] font-semibold uppercase">PDF</span>
+                                                                                </div>
+                                                                            ) : (
+                                                                                <div className="flex h-full w-full items-center justify-center text-slate-400">
+                                                                                    <FileText size={44} />
+                                                                                </div>
+                                                                            )}
+
+                                                                            {/* Status pill (overlay) */}
+                                                                            <span className={`absolute right-2 top-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase shadow ${statusTone(d.status)}`}>
+                                                                                {statusIcon(d.status)}
+                                                                                {d.status}
+                                                                            </span>
+
+                                                                            {/* Hover overlay */}
+                                                                            <div className="absolute inset-0 flex items-center justify-center bg-black/0 opacity-0 transition-opacity group-hover:bg-black/40 group-hover:opacity-100">
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={() => setViewerDoc(d)}
+                                                                                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-white px-3 text-xs font-semibold text-slate-900 shadow hover:bg-slate-100"
+                                                                                >
+                                                                                    <Eye size={13} />
+                                                                                    View
+                                                                                </button>
+                                                                            </div>
+                                                                        </div>
+
+                                                                        {/* Info + actions */}
+                                                                        <div className="flex flex-1 flex-col gap-2 p-3">
+                                                                            <div className="min-w-0">
+                                                                                <div className="truncate text-sm font-semibold">
+                                                                                    {d.type_label}
+                                                                                </div>
+                                                                                <div className="text-[11px] text-muted-foreground">
+                                                                                    {d.size_human} · {d.created_at ? fmtRelative(d.created_at) : '—'}
+                                                                                </div>
+                                                                            </div>
+
+                                                                            {d.notes && d.status === 'rejected' && (
+                                                                                <div className="rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[10px] text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300">
+                                                                                    {d.notes}
+                                                                                </div>
+                                                                            )}
+
+                                                                            <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={() => setViewerDoc(d)}
+                                                                                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-xs font-medium hover:bg-muted"
+                                                                                >
+                                                                                    <Eye size={12} />
+                                                                                    View
+                                                                                </button>
+
+                                                                                {d.status === 'pending' && (
+                                                                                    <>
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            onClick={() => approveDoc(d, u)}
+                                                                                            disabled={busy === d.id}
+                                                                                            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                                                                                        >
+                                                                                            {busy === d.id
+                                                                                                ? <Loader2 size={12} className="animate-spin" />
+                                                                                                : <CheckCircle2 size={12} />}
+                                                                                            Approve
+                                                                                        </button>
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            onClick={() => rejectDoc(d, u)}
+                                                                                            disabled={busy === d.id}
+                                                                                            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-60 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-400"
+                                                                                        >
+                                                                                            {busy === d.id
+                                                                                                ? <Loader2 size={12} className="animate-spin" />
+                                                                                                : <XCircle size={12} />}
+                                                                                            Reject
+                                                                                        </button>
+                                                                                    </>
+                                                                                )}
+                                                                            </div>
+                                                                        </div>
+                                                                    </div>
+                                                                ))}
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                )}
+                                            </React.Fragment>
+                                        );
+                                    })}
+
+                                    {providers.data.length === 0 && (
+                                        <tr>
+                                            <td colSpan={8} className="py-12 text-center">
+                                                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 dark:bg-emerald-950/40">
+                                                    <CheckCircle2 size={22} className="text-emerald-600" />
+                                                </div>
+                                                <p className="mt-3 text-sm font-semibold">No providers here</p>
+                                                <p className="mt-1 text-xs text-muted-foreground">
+                                                    Nothing to review in this category.
+                                                </p>
+                                            </td>
+                                        </tr>
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+
+                        {/* Pagination */}
+                        {providers.last_page > 1 && (
+                            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+                                <div className="text-xs text-muted-foreground">
+                                    Page {providers.current_page} of {providers.last_page}
+                                </div>
+                                <div className="flex flex-wrap gap-1">
+                                    {providers.links.map((link, i) => {
+                                        const isPrev = link.label.includes('Previous');
+                                        const isNext = link.label.includes('Next');
+                                        if (link.url === null) {
+                                            return (
+                                                <span key={i} className="rounded border border-border px-3 py-1 text-xs text-muted-foreground/50">
+                                                    {isPrev ? '‹' : isNext ? '›' : link.label}
+                                                </span>
+                                            );
+                                        }
+                                        return (
+                                            <button
+                                                key={i}
+                                                type="button"
+                                                onClick={() => router.visit(link.url!, { preserveState: true, preserveScroll: true })}
+                                                className={`rounded border px-3 py-1 text-xs transition-colors ${
+                                                    link.active
+                                                        ? 'border-emerald-600 bg-emerald-600 text-white'
+                                                        : 'border-border bg-background hover:bg-muted'
+                                                }`}
+                                                dangerouslySetInnerHTML={{ __html: isPrev ? '‹' : isNext ? '›' : link.label }}
+                                            />
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        )}
+                    </CardContent>
+                </Card>
+            </div>
+
+            {/* Document viewer modal */}
+            <DocViewerModal doc={viewerDoc} onClose={() => setViewerDoc(null)} />
+        </AppLayout>
     );
 }

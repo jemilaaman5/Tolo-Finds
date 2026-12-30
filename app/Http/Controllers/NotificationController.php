@@ -15,38 +15,31 @@ class NotificationController extends Controller
         $filter = $request->get('filter', 'all');
 
         $query = Notification::query()
-            ->visibleTo($user)
-            ->with('sender:id,name')
+            ->forUser($user)
             ->latest();
 
         if ($filter === 'unread') {
-            $query->unreadFor($user);
+            $query->unread();
         }
 
         if ($filter === 'read') {
-            $query->whereHas('recipients', fn ($q) => $q
-                ->where('user_id', $user->id)
-                ->whereNotNull('read_at'));
+            $query->read();
         }
 
         $notifications = $query->paginate(15)->through(fn (Notification $n) => [
             'id'         => $n->id,
             'title'      => $n->title,
-            'message'    => $n->message,
+            'message'    => $n->body,
             'type'       => $n->type,
             'href'       => $n->safeHref(),
-            'scope'      => $n->scope,
-            'created_at' => $n->created_at
-                ? $n->created_at->diffForHumans()
-                : null,
-            'read'       => $n->isReadBy($user),
-            'sender'     => $n->sender?->only(['id', 'name']),
+            'created_at' => $n->created_at?->diffForHumans(),
+            'read'       => $n->isRead(),
         ]);
 
         return Inertia::render('notifications/index', [
             'notifications' => $notifications,
             'filter'        => $filter,
-            'unreadCount'   => Notification::unreadFor($user)->count(),
+            'unreadCount'   => Notification::forUser($user)->unread()->count(),
         ]);
     }
 
@@ -55,59 +48,50 @@ class NotificationController extends Controller
         $user = $request->user();
 
         $items = Notification::query()
-            ->visibleTo($user)
+            ->forUser($user)
             ->latest()
             ->take(10)
             ->get()
             ->map(fn (Notification $n) => [
                 'id'         => $n->id,
                 'title'      => $n->title,
-                'message'    => $n->message,
+                'message'    => $n->body,
                 'type'       => $n->type,
                 'href'       => $n->safeHref(),
-                'created_at' => $n->created_at
-                    ? $n->created_at->diffForHumans()
-                    : null,
-                'read'       => $n->isReadBy($user),
+                'created_at' => $n->created_at?->diffForHumans(),
+                'read'       => $n->isRead(),
             ]);
 
         return response()->json([
             'notifications' => $items,
-            'unreadCount'   => Notification::unreadFor($user)->count(),
+            'unreadCount'   => Notification::forUser($user)->unread()->count(),
         ]);
     }
 
     public function markRead(Request $request, Notification $notification)
     {
-        abort_unless(
-            Notification::visibleTo($request->user())->whereKey($notification->id)->exists(),
-            403
-        );
+        abort_unless($notification->user_id === $request->user()->id, 403);
 
-        $notification->markAsReadFor($request->user());
+        $notification->markAsRead();
 
         return back();
     }
 
     public function markAllRead(Request $request)
     {
-        $user = $request->user();
-
-        Notification::unreadFor($user)->get()->each(
-            fn (Notification $n) => $n->markAsReadFor($user)
-        );
+        Notification::query()
+            ->forUser($request->user())
+            ->unread()
+            ->update(['read_at' => now()]);
 
         return back();
     }
 
     public function destroy(Request $request, Notification $notification)
     {
-        abort_unless(
-            Notification::visibleTo($request->user())->whereKey($notification->id)->exists(),
-            403
-        );
+        abort_unless($notification->user_id === $request->user()->id, 403);
 
-        $notification->recipients()->detach($request->user()->id);
+        $notification->delete();
 
         return back();
     }

@@ -1,79 +1,69 @@
-import { Link } from '@inertiajs/react';
-import { useState } from 'react';
-import type { Service } from '@/types';
+import { MessageCircle } from 'lucide-react';
 
-interface Props {
-  service: Service;
-  categorySlug: string;
+// Props type for a service card.
+// Note: We only need the service id now since all display data
+// has been removed in favor of a single Play Store redirect.
+interface ServiceCardProps {
+    service: {
+        id: number;
+        custom_service_id: string;
+        name: string;
+        emoji: string | null;
+        description: string | null;
+        price_label: string;
+        category_name: string | null;
+        provider: {
+            id: number;
+            name: string;
+            phone: string | null;
+            email: string | null;
+            avatar_url: string | null;
+            avatar_emoji: string | null;
+        } | null;
+    };
+    categorySlug?: string;
 }
 
-const PRICE_LABEL: Record<Service['price_type'], string> = {
-  fixed:   '',
-  hourly:  '/hr',
-  monthly: '/mo',
-  quote:   '',
-};
+// Play Store URL for the TOLO Finds app.
+const PLAY_STORE_URL =
+    'https://play.google.com/store/apps/details?id=com.tolofinds.app&hl=en';
 
-export default function ServiceCard({ service, categorySlug }: Props) {
-  const [imgFailed, setImgFailed] = useState(false);
+/**
+ * ServiceCard
+ * Simplified card that no longer lists service or provider details.
+ * Its only action is to send the user to the Play Store to install
+ * the app and get in touch with the provider there.
+ */
+export default function ServiceCard({ service }: ServiceCardProps) {
+    // The card is only meaningful if a provider exists.
+    if (!service.provider) {
+        return null;
+    }
 
-  // 👇 Build the full URL from the raw DB path
-  const imageUrl = service.featured_image
-    ? service.featured_image.startsWith('http')
-      ? service.featured_image
-      : `/storage/${service.featured_image}`
-    : null;
+    return (
+        <div className="group flex flex-col items-center justify-center rounded-2xl border border-tolo-border bg-tolo-surface p-6 text-center transition-all hover:-translate-y-0.5 hover:shadow-lg">
+            {/* Icon */}
+            <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-tolo-green-light text-tolo-green">
+                <MessageCircle size={24} />
+            </div>
 
-  const showImage = !!imageUrl && !imgFailed;
+            {/* Short call-to-action copy */}
+            <h3 className="text-lg font-bold text-tolo-text">
+                Contact Provider
+            </h3>
+            <p className="mt-1 text-sm text-tolo-text-muted">
+                Get in touch with this provider through the TOLO Finds app.
+            </p>
 
-  const priceDisplay =
-    service.price_type === 'quote'
-      ? 'Request a quote'
-      : service.price !== null
-      ? `ETB ${service.price.toLocaleString()}${PRICE_LABEL[service.price_type]}`
-      : 'Contact for price';
-
-  return (
-    <Link
-      href={`/services/${categorySlug}/${service.slug}`}
-      className="group bg-tolo-surface border border-tolo-border rounded-2xl overflow-hidden hover:border-tolo-green hover:shadow-lg transition-all flex flex-col"
-    >
-      <div className="aspect-[16/10] overflow-hidden bg-tolo-surface relative">
-        {showImage ? (
-          <img
-            src={imageUrl!}
-            alt={service.title}
-            loading="lazy"
-            onError={() => setImgFailed(true)}
-            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-          />
-        ) : (
-          <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-tolo-green-light to-tolo-surface">
-            <span className="text-4xl font-extrabold text-tolo-green">
-              {service.title.charAt(0)}
-            </span>
-          </div>
-        )}
-
-        {service.is_featured && (
-          <span className="absolute top-3 left-3 bg-tolo-yellow text-white text-xs font-bold px-3 py-1 rounded-full shadow">
-            Featured
-          </span>
-        )}
-      </div>
-
-      <div className="p-6 flex-1 flex flex-col">
-        <h3 className="font-bold text-lg text-tolo-text group-hover:text-tolo-green transition-colors">
-          {service.title}
-        </h3>
-        <p className="mt-2 text-sm text-tolo-text-muted leading-relaxed line-clamp-2 flex-1">
-          {service.description}
-        </p>
-
-        <div className="mt-4 pt-4 border-t border-tolo-border flex items-center justify-between">
-          <span className="text-sm font-bold text-tolo-green">{priceDisplay}</span>
+            {/* Single action — redirect to Play Store */}
+            <a
+                href={PLAY_STORE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-5 flex w-full items-center justify-center gap-1.5 rounded-lg bg-tolo-green py-2.5 text-sm font-semibold text-white transition hover:bg-tolo-green-dark"
+            >
+                <MessageCircle size={14} /> Get it on Play Storemmmm
+            </a>
         </div>
-      </div>
-    </Link>
-  );
+    );
 }

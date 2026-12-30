@@ -19,5 +19,10 @@ $router->resource('permissions', PermissionController::class);
         Route::resource('users', \App\Admin\Controllers\UserController::class);
 $router->resource('service-categories', ServiceCategoryController::class);
 $router->resource('partners', PartnerController::class);
-$router->resource('blog-categories', BlogCategoryController::class);
+$router->resource('blogs', BlogController::class);
+
+$router->resource('service-areas', ServiceAreaController::class);
+$router->resource('academy-courses', AcademyCourseController::class);
+$router->resource('vacancies', VacancyController::class);
+
 });
